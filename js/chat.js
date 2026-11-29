@@ -809,9 +809,9 @@ class UltralyticsChat {
       if (actionBtn) {
         const action = actionBtn.dataset.action;
         const group = actionBtn.closest(".ult-message-group");
+        const groups = this.qsa(".ult-message-group[data-role='assistant']", this.refs.messages);
+        const groupIndex = [...groups].indexOf(group);
         if (action === "copy") {
-          const groups = this.qsa(".ult-message-group[data-role='assistant']", this.refs.messages);
-          const groupIndex = [...groups].indexOf(group);
           const assistantMessages = this.messages.filter((m) => m.role === "assistant");
           const messageContent = assistantMessages[groupIndex]?.content;
           if (messageContent) {
@@ -821,7 +821,7 @@ class UltralyticsChat {
               .catch(console.error);
           }
         } else if (action === "like" || action === "dislike") {
-          void this.feedback(action === "like" ? "up" : "down").then((submitted) => {
+          void this.feedback(action === "like" ? "up" : "down", groupIndex).then((submitted) => {
             if (submitted) this.showCopySuccess(actionBtn);
           });
         } else if (action === "retry") {
@@ -1147,16 +1147,15 @@ class UltralyticsChat {
     this.showCopySuccess(this.qs(".ult-chat-copy", this.refs.modal));
   }
 
-  async feedback(type) {
+  // Votes on the query at queryIndex: the one whose answer was clicked, or the latest by default
+  async feedback(type, queryIndex = this.messages.filter((m) => m.role === "user").length - 1) {
     if (!this.config.analytics) return false;
 
     const vote = type === "up";
-    const userCount = this.messages.filter((m) => m.role === "user").length;
-    if (!userCount) {
+    if (queryIndex < 0) {
       console.warn("feedback ignored: no user messages yet");
       return false;
     }
-    const queryIndex = userCount - 1;
     try {
       const response = await fetch(this.feedbackUrl, {
         method: "POST",

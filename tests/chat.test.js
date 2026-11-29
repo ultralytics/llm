@@ -318,6 +318,12 @@ test("streams a chat reply and supports copy, feedback, retry, edit, download an
   await until(() => calls.length === 5 && !chat.isStreaming);
   expect(chat.messages.map((m) => m.content)).toEqual(["Explain YOLO11", "Reply 4"]);
 
+  // A vote on an earlier answer is recorded against that answer's query, not the latest one
+  await chat.sendMessage("And YOLO26?");
+  chat.qs('[data-action="dislike"]', chat.refs.messages).click();
+  await until(() => calls.length === 7);
+  expect(calls[6].body).toEqual({ session_id: "sess-1", query_index: 0, vote: false });
+
   // Download saves the thread as a dated text file
   let downloaded;
   const click = HTMLAnchorElement.prototype.click;
@@ -336,8 +342,8 @@ test("streams a chat reply and supports copy, feedback, retry, edit, download an
 
   // Example buttons send their question; reopening re-renders the stored history
   chat.qs(".ult-example", chat.refs.modal).click();
-  await until(() => calls.length === 6 && !chat.isStreaming);
-  expect(calls[5].body.messages[0].content).toBe("What's new in YOLO11?");
+  await until(() => calls.length === 8 && !chat.isStreaming);
+  expect(calls[7].body.messages[0].content).toBe("What's new in YOLO11?");
   chat.toggle(false);
   chat.toggle(true, "chat");
   expect(groups().map((g) => g.dataset.role)).toEqual(["user", "assistant"]);
