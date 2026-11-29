@@ -65,6 +65,9 @@ version = { attr = "ultralytics_llm.__version__" }
 addopts = "--doctest-modules --durations=30 --color=yes"
 norecursedirs = [".git", "dist", "build"]
 
+[tool.coverage.run]
+source = ["ultralytics_llm"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py310"

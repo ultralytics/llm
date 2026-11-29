@@ -38,6 +38,7 @@ pip-delete-this-directory.txt
 
 # Unit test / coverage reports
 htmlcov/
+coverage/
 .tox/
 .nox/
 .coverage
@@ -120,6 +121,7 @@ celerybeat.pid
 *.sage.py
 
 # Environments
+node_modules/
 .env
 .venv
 env/
@@ -167,7 +169,6 @@ cython_debug/
 # datasets and projects
 datasets/
 runs/
-tests/
 .DS_Store
 
 # Neural Network weights

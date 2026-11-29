@@ -1,0 +1,7 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# Codecov configuration https://docs.codecov.com/docs/codecov-yaml
+
+flag_management:
+  default_rules:
+    carryforward: true # Keep the last python/javascript report when a commit uploads only one of them

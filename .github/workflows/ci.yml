@@ -44,13 +44,37 @@ jobs:
 
       - name: Tests
         run: |
-          python -m pytest tests -v --cov=./ --cov-report=xml:pytest-coverage.xml
+          python -m pytest tests -v --cov --cov-report=xml:pytest-coverage.xml
 
       - name: Upload coverage to Codecov
         continue-on-error: true
         uses: codecov/codecov-action@v7
         with:
           files: ./pytest-coverage.xml
+          flags: python
+          disable_search: true
+          fail_ci_if_error: false
+          plugins: noop
+          use_oidc: true
+
+  Widget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Tests
+        run: |
+          bun install --frozen-lockfile
+          bun test --coverage --coverage-reporter=lcov
+
+      - name: Upload coverage to Codecov
+        continue-on-error: true
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./coverage/lcov.info
+          flags: javascript
           disable_search: true
           fail_ci_if_error: false
           plugins: noop

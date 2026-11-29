@@ -1372,6 +1372,7 @@ class UltralyticsChat {
       if (!reader) throw new Error("No response stream");
       const decoder = new TextDecoder();
       let content = "";
+      let buffer = "";
       let renderTimer = null;
       const scheduleRender = () => {
         if (renderTimer) return;
@@ -1384,22 +1385,25 @@ class UltralyticsChat {
       };
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        for (const line of chunk.split("\n")) {
+        const lines = (buffer + decoder.decode(value, { stream: !done })).split("\n");
+        buffer = done ? "" : lines.pop(); // Keep a partial line until the rest of it arrives
+        for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
           if (data === "[DONE]") continue;
+          let parsed;
           try {
-            const parsed = JSON.parse(data);
-            if (parsed.content) {
-              content += parsed.content;
-              scheduleRender();
-            } else if (parsed.error) throw new Error(parsed.error);
+            parsed = JSON.parse(data);
           } catch (e) {
             if (e.message !== "Unexpected end of JSON input") console.error("Parse error:", e);
+            continue;
           }
+          if (parsed.content) {
+            content += parsed.content;
+            scheduleRender();
+          } else if (parsed.error) throw new Error(parsed.error);
         }
+        if (done) break;
       }
       if (renderTimer) clearTimeout(renderTimer);
       div.innerHTML = this.renderMarkdown(content, false);
@@ -1523,10 +1527,8 @@ class UltralyticsChat {
       }
     };
     const openPara = () => {
-      if (!paraOpen) {
-        html += "<p>";
-        paraOpen = true;
-      }
+      html += paraOpen ? "\n" : "<p>";
+      paraOpen = true;
     };
     const closeList = () => {
       if (listOpen) {
@@ -1537,6 +1539,8 @@ class UltralyticsChat {
     };
     const closeQuote = () => {
       if (inQuote) {
+        closePara();
+        closeList();
         html += "</blockquote>";
         inQuote = false;
       }
@@ -1671,19 +1675,19 @@ class UltralyticsChat {
       codeBlocks.push(code);
       return `@@ULTCODE${codeBlocks.length - 1}@@`;
     });
-    const escUrl = (u) => u.replace(/"/g, "&quot;");
-    text = text.replace(
-      /\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g,
-      (_, label, url) => `<a href="${escUrl(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`,
-    );
-    text = text.replace(
-      /(?<!href=")(?<!src=")(?<!>)\b(https?:\/\/[^\s<>'")\]]+?)(?=[.,;:!?]*(?:\s|<|'|"|\)|]|$))/g,
-      (url) => `<a href="${escUrl(url)}" target="_blank" rel="noopener noreferrer">${url}</a>`,
+    // Stash link markup (and whole bare URLs) so the emphasis passes cannot split it on "_" or "*"
+    const links = [];
+    const stash = (html) => `@@ULTLINK${links.push(html) - 1}@@`;
+    const anchor = (url) => `<a href="${url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener noreferrer">`;
+    text = text.replace(/\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `${stash(anchor(url))}${label}</a>`);
+    text = text.replace(/(?<!@)\b(https?:\/\/[^\s<>'")\]]+?)(?=[.,;:!?]*(?:\s|<|'|"|\)|]|$))/g, (url) =>
+      stash(`${anchor(url)}${url}</a>`),
     );
     text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
     text = text.replace(/(?<!\*)\*(?!\*)(.+?)\*(?!\*)/g, "<em>$1</em>");
     text = text.replace(/(?<!_)_(?!_)(.+?)_(?!_)/g, "<em>$1</em>");
+    text = text.replace(/@@ULTLINK(\d+)@@/g, (_match, idx) => links[idx]);
     text = text.replace(/@@ULTCODE(\d+)@@/g, (_match, idx) => `<code>${codeBlocks[idx]}</code>`);
     return text.replace(/ {2}\n/g, "<br>");
   }
