@@ -194,6 +194,10 @@ test("renders assistant markdown safely", () => {
     '<div class="ult-code-block"><pre><code class="lang-js">x\n</code></pre></div>',
   );
   expect(chat.renderMarkdown("")).toBe("");
+  // Text that looks like an internal placeholder is shown as written, not swapped for a link or code span
+  expect(chat.renderInline("@@ULTLINK0@@ @@ULTCODE0@@ [a](https://x.io) `b`")).toBe(
+    '&#64;@ULTLINK0@@ &#64;@ULTCODE0@@ <a href="https://x.io" target="_blank" rel="noopener noreferrer">a</a> <code>b</code>',
+  );
 });
 
 test("streams a chat reply and supports copy, feedback, retry, edit, download and new chat", async () => {

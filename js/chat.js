@@ -1667,7 +1667,8 @@ class UltralyticsChat {
 
   renderInline(text) {
     if (!text) return "";
-    text = this.escapeHtml(text);
+    // Escape one "@" of any literal placeholder so the text can't collide with the stashes below
+    text = this.escapeHtml(text).replace(/@(?=@ULT(?:CODE|LINK)\d+@@)/g, "&#64;");
     const codeBlocks = [];
     text = text.replace(/`([^`]+)`/g, (_match, code) => {
       codeBlocks.push(code);
