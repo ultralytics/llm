@@ -358,6 +358,7 @@ test("shows errors, stops generation, and handles feedback failures", async () =
       const q = body.messages[0].content;
       if (q === "fail") return new Response("", { status: 500 });
       if (q === "server error") return sse([event({ content: "Partial" }), event({ error: "Model overloaded" })]);
+      if (q === "ok") return sse([event({ content: "Fine" })]);
       // Hang until the client aborts, like a slow model
       return new Response(
         new ReadableStream({
@@ -382,13 +383,23 @@ test("shows errors, stops generation, and handles feedback failures", async () =
   expect(lastText()).toContain("Sorry, I encountered an error");
   expect(chat.messages.map((m) => m.role)).toEqual(["user", "user"]);
 
+  // A vote on an answer that follows failed questions names its own question, live and after reopening
+  await chat.sendMessage("ok");
+  for (const expected of [4, 5]) {
+    chat.qsa('[data-action="like"]', chat.refs.messages).at(-1).click();
+    await until(() => calls.length === expected);
+    expect(calls.at(-1).body.query_index).toBe(2);
+    chat.toggle(false);
+    chat.toggle(true, "chat");
+  }
+
   // Over-long input is shortened with a warning; the stop button aborts a slow reply
   type("x".repeat(25));
   expect(chat.refs.tooltip.textContent).toBe(""); // the textarea's maxlength stops typing past the limit in browsers
   const pending = chat.sendMessage("y".repeat(25));
   expect(chat.refs.tooltip.textContent).toBe("⚠️ Message shortened to fit");
-  await until(() => calls.length === 3);
-  expect(calls[2].body.messages[0].content).toBe("y".repeat(20));
+  await until(() => calls.length === 6);
+  expect(calls[5].body.messages[0].content).toBe("y".repeat(20));
   expect(await chat.editAndRestart(0, "busy")).toBe(false); // edits wait for the stream to finish
   chat.refs.send.click();
   await pending;

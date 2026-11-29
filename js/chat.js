@@ -809,11 +809,10 @@ class UltralyticsChat {
       if (actionBtn) {
         const action = actionBtn.dataset.action;
         const group = actionBtn.closest(".ult-message-group");
-        const groups = this.qsa(".ult-message-group[data-role='assistant']", this.refs.messages);
-        const groupIndex = [...groups].indexOf(group);
+        // Position in this.messages. A failed request stores no answer, so answers can't be matched by counting groups
+        const idx = this.getGroupIndex(group);
         if (action === "copy") {
-          const assistantMessages = this.messages.filter((m) => m.role === "assistant");
-          const messageContent = assistantMessages[groupIndex]?.content;
+          const messageContent = this.messages[idx]?.role === "assistant" && this.messages[idx].content;
           if (messageContent) {
             navigator.clipboard
               ?.writeText(messageContent)
@@ -821,14 +820,14 @@ class UltralyticsChat {
               .catch(console.error);
           }
         } else if (action === "like" || action === "dislike") {
-          void this.feedback(action === "like" ? "up" : "down", groupIndex).then((submitted) => {
+          const queryIndex = this.messages.slice(0, idx ?? 0).filter((m) => m.role === "user").length - 1;
+          void this.feedback(action === "like" ? "up" : "down", queryIndex).then((submitted) => {
             if (submitted) this.showCopySuccess(actionBtn);
           });
         } else if (action === "retry") {
           void this.retryLast();
         } else if (action === "edit") {
           const messageDiv = group.querySelector(".ult-message");
-          const idx = this.getGroupIndex(group);
           if (messageDiv && idx !== null) {
             let newContent = messageDiv.textContent.trim();
             if (!newContent) return;
