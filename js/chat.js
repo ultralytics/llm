@@ -809,11 +809,10 @@ class UltralyticsChat {
       if (actionBtn) {
         const action = actionBtn.dataset.action;
         const group = actionBtn.closest(".ult-message-group");
+        // Position in this.messages. A failed request stores no answer, so answers can't be matched by counting groups
+        const idx = this.getGroupIndex(group);
         if (action === "copy") {
-          const groups = this.qsa(".ult-message-group[data-role='assistant']", this.refs.messages);
-          const groupIndex = [...groups].indexOf(group);
-          const assistantMessages = this.messages.filter((m) => m.role === "assistant");
-          const messageContent = assistantMessages[groupIndex]?.content;
+          const messageContent = this.messages[idx]?.role === "assistant" && this.messages[idx].content;
           if (messageContent) {
             navigator.clipboard
               ?.writeText(messageContent)
@@ -821,14 +820,14 @@ class UltralyticsChat {
               .catch(console.error);
           }
         } else if (action === "like" || action === "dislike") {
-          void this.feedback(action === "like" ? "up" : "down").then((submitted) => {
+          const queryIndex = this.messages.slice(0, idx ?? 0).filter((m) => m.role === "user").length - 1;
+          void this.feedback(action === "like" ? "up" : "down", queryIndex).then((submitted) => {
             if (submitted) this.showCopySuccess(actionBtn);
           });
         } else if (action === "retry") {
           void this.retryLast();
         } else if (action === "edit") {
           const messageDiv = group.querySelector(".ult-message");
-          const idx = this.getGroupIndex(group);
           if (messageDiv && idx !== null) {
             let newContent = messageDiv.textContent.trim();
             if (!newContent) return;
@@ -1147,16 +1146,15 @@ class UltralyticsChat {
     this.showCopySuccess(this.qs(".ult-chat-copy", this.refs.modal));
   }
 
-  async feedback(type) {
+  // Votes on the query at queryIndex: the one whose answer was clicked, or the latest by default
+  async feedback(type, queryIndex = this.messages.filter((m) => m.role === "user").length - 1) {
     if (!this.config.analytics) return false;
 
     const vote = type === "up";
-    const userCount = this.messages.filter((m) => m.role === "user").length;
-    if (!userCount) {
+    if (queryIndex < 0) {
       console.warn("feedback ignored: no user messages yet");
       return false;
     }
-    const queryIndex = userCount - 1;
     try {
       const response = await fetch(this.feedbackUrl, {
         method: "POST",
@@ -1372,6 +1370,7 @@ class UltralyticsChat {
       if (!reader) throw new Error("No response stream");
       const decoder = new TextDecoder();
       let content = "";
+      let buffer = "";
       let renderTimer = null;
       const scheduleRender = () => {
         if (renderTimer) return;
@@ -1384,22 +1383,25 @@ class UltralyticsChat {
       };
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        for (const line of chunk.split("\n")) {
+        const lines = (buffer + decoder.decode(value, { stream: !done })).split("\n");
+        buffer = done ? "" : lines.pop(); // Keep a partial line until the rest of it arrives
+        for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
           if (data === "[DONE]") continue;
+          let parsed;
           try {
-            const parsed = JSON.parse(data);
-            if (parsed.content) {
-              content += parsed.content;
-              scheduleRender();
-            } else if (parsed.error) throw new Error(parsed.error);
+            parsed = JSON.parse(data);
           } catch (e) {
             if (e.message !== "Unexpected end of JSON input") console.error("Parse error:", e);
+            continue;
           }
+          if (parsed.content) {
+            content += parsed.content;
+            scheduleRender();
+          } else if (parsed.error) throw new Error(parsed.error);
         }
+        if (done) break;
       }
       if (renderTimer) clearTimeout(renderTimer);
       div.innerHTML = this.renderMarkdown(content, false);
@@ -1523,10 +1525,8 @@ class UltralyticsChat {
       }
     };
     const openPara = () => {
-      if (!paraOpen) {
-        html += "<p>";
-        paraOpen = true;
-      }
+      html += paraOpen ? "\n" : "<p>";
+      paraOpen = true;
     };
     const closeList = () => {
       if (listOpen) {
@@ -1537,6 +1537,8 @@ class UltralyticsChat {
     };
     const closeQuote = () => {
       if (inQuote) {
+        closePara();
+        closeList();
         html += "</blockquote>";
         inQuote = false;
       }
@@ -1665,25 +1667,26 @@ class UltralyticsChat {
 
   renderInline(text) {
     if (!text) return "";
-    text = this.escapeHtml(text);
+    // Escape one "@" of any literal placeholder so the text can't collide with the stashes below
+    text = this.escapeHtml(text).replace(/@(?=@ULT(?:CODE|LINK)\d+@@)/g, "&#64;");
     const codeBlocks = [];
     text = text.replace(/`([^`]+)`/g, (_match, code) => {
       codeBlocks.push(code);
       return `@@ULTCODE${codeBlocks.length - 1}@@`;
     });
-    const escUrl = (u) => u.replace(/"/g, "&quot;");
-    text = text.replace(
-      /\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g,
-      (_, label, url) => `<a href="${escUrl(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`,
-    );
-    text = text.replace(
-      /(?<!href=")(?<!src=")(?<!>)\b(https?:\/\/[^\s<>'")\]]+?)(?=[.,;:!?]*(?:\s|<|'|"|\)|]|$))/g,
-      (url) => `<a href="${escUrl(url)}" target="_blank" rel="noopener noreferrer">${url}</a>`,
+    // Stash link markup (and whole bare URLs) so the emphasis passes cannot split it on "_" or "*"
+    const links = [];
+    const stash = (html) => `@@ULTLINK${links.push(html) - 1}@@`;
+    const anchor = (url) => `<a href="${url.replace(/"/g, "&quot;")}" target="_blank" rel="noopener noreferrer">`;
+    text = text.replace(/\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `${stash(anchor(url))}${label}</a>`);
+    text = text.replace(/(?<!@)\b(https?:\/\/[^\s<>'")\]]+?)(?=[.,;:!?]*(?:\s|<|'|"|\)|]|$))/g, (url) =>
+      stash(`${anchor(url)}${url}</a>`),
     );
     text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/__(.+?)__/g, "<strong>$1</strong>");
     text = text.replace(/(?<!\*)\*(?!\*)(.+?)\*(?!\*)/g, "<em>$1</em>");
     text = text.replace(/(?<!_)_(?!_)(.+?)_(?!_)/g, "<em>$1</em>");
+    text = text.replace(/@@ULTLINK(\d+)@@/g, (_match, idx) => links[idx]);
     text = text.replace(/@@ULTCODE(\d+)@@/g, (_match, idx) => `<code>${codeBlocks[idx]}</code>`);
     return text.replace(/ {2}\n/g, "<br>");
   }

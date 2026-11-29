@@ -38,8 +38,11 @@ python -m pytest tests -v
 # Run one test
 python -m pytest tests/test_client.py::test_client_init -v
 
-# Coverage exactly as CI runs it (ci.yml)
-python -m pytest tests -v --cov=./ --cov-report=xml:pytest-coverage.xml
+# Coverage exactly as CI runs it (ci.yml); [tool.coverage.run] in pyproject.toml limits it to ultralytics_llm
+python -m pytest tests -v --cov --cov-report=xml:pytest-coverage.xml
+
+# Widget tests and coverage of js/chat.js, as CI's Widget job runs them (Bun, happy-dom DOM, fetch stubbed)
+bun install && bun test --coverage --coverage-reporter=lcov
 
 # Format and lint Python (config source of truth: [tool.ruff] in pyproject.toml)
 ruff format . && ruff check --fix .
@@ -48,7 +51,7 @@ ruff format . && ruff check --fix .
 terser js/chat.js -o js/chat.min.js -c -m --comments false
 ```
 
-CI (`ci.yml`) runs the coverage command above on ubuntu/macos/windows × Python 3.9 and 3.15; `requires-python >=3.9` is the floor. Pytest `addopts` in pyproject.toml adds `--doctest-modules`, so docstring examples in the tested paths must run.
+CI (`ci.yml`) runs the Python coverage command above on ubuntu/macos/windows × Python 3.9 and 3.15 (`requires-python >=3.9` is the floor) and the widget tests once on ubuntu; both upload to Codecov under the `python` and `javascript` flags. Pytest `addopts` in pyproject.toml adds `--doctest-modules`, so docstring examples in the tested paths must run.
 
 ## Architecture
 
@@ -65,5 +68,5 @@ This repo ships the Ultralytics chat widget: `js/chat.js`, a single zero-depende
 - Ultralytics Actions (`format.yml`) pushes auto-format commits to PR branches: Ruff + docformatter for Python, Prettier for YAML/JSON/Markdown, codespell, and AGPL-3.0 license headers — don't add or revert headers manually.
 - Ruff config: line length 120, `target-version = "py310"`, Google docstring convention, `docstring-code-format = true`; only the `UP` lint rules are selected.
 - JS style comes from `biome.json` (2-space indent, width 120, double quotes, semicolons); `format.yml` has `biome: false`, so run Biome locally if you touch `js/chat.js`.
-- Tests live in `tests/` and run offline — no test hits the live network.
+- Tests live in `tests/` and run offline — no test hits the live network. `tests/chat.test.js` drives the real widget in a happy-dom DOM (the only npm dev dependency, in `package.json`/`bun.lock`) with `fetch` stubbed at the network boundary.
 - To release: bump `__version__` in `ultralytics_llm/__init__.py`, merge, then run the "Tag and Release" workflow manually with the new tag name.
