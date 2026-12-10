@@ -20,7 +20,7 @@ All fields are optional—sane defaults are applied whenever a value is omitted.
 
 ```javascript
 const chat = new UltralyticsChat({
-    apiUrl: "https://chat-885297101091.us-central1.run.app/api/chat", // SSE endpoint
+    apiUrl: "https://chat-885297101091.us-east4.run.app/api/chat", // SSE endpoint
     maxMessageLength: 10000, // Character cap enforced before sending
     shouldHandleShortcut: (event, chat) => {
         return !(event.target instanceof Element && event.target.closest("[data-site-search]"));

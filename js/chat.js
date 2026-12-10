@@ -8,7 +8,7 @@ class UltralyticsChat {
     if (UltralyticsChat._instance) return UltralyticsChat._instance;
     const d = (o, k, v) => o?.[k] ?? v;
     this.config = {
-      apiUrl: d(config, "apiUrl", "https://chat-885297101091.us-central1.run.app/api/chat"),
+      apiUrl: d(config, "apiUrl", "https://chat-885297101091.us-east4.run.app/api/chat"),
       instructions: d(config, "instructions", null),
       maxMessageLength: d(config, "maxMessageLength", 10000),
       analytics: d(config, "analytics", true),
