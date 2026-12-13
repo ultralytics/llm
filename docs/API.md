@@ -201,8 +201,10 @@ All inbound and outbound text runs through HTML escaping prior to markdown rende
 
 ### Installation
 
+The package is not yet published to PyPI; install it from GitHub:
+
 ```bash
-pip install ultralytics-llm
+pip install git+https://github.com/ultralytics/llm.git
 ```
 
 ### `LLMClient` Class (preview)
@@ -228,15 +230,7 @@ The package also exposes `ultralytics_llm.__version__` so you can pin features p
 
 ### JavaScript
 
-```javascript
-try {
-    await chat.sendMessage("test");
-} catch (err) {
-    console.error("Chat error:", err);
-}
-```
-
-The widget already wraps network failures and displays a friendly bubble, but catching the promise lets you plug in custom telemetry.
+`sendMessage()` never rejects: network, HTTP and stream errors are caught, shown as a friendly fallback bubble with a bug-report link, and logged with `console.error("Chat error:", err)`.
 
 ### Python
 
