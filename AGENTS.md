@@ -1,7 +1,5 @@
 # AGENTS.md
 
-This file provides guidance to AI coding agents (Claude Code, etc.) when working with code in this repository. CLAUDE.md is a symlink to this file.
-
 ## Core Principles (CRITICAL)
 
 **Less is more. The simplest solution is the best solution.** The action hierarchy for every change: **Delete > Replace > Add**.
@@ -29,44 +27,32 @@ After opening a PR:
 ## Commands
 
 ```bash
-# Install (editable, with dev extras)
 uv pip install -e ".[dev]"
-
-# Run all tests
 python -m pytest tests -v
-
-# Run one test
 python -m pytest tests/test_client.py::test_client_init -v
-
-# Coverage exactly as CI runs it (ci.yml); [tool.coverage.run] in pyproject.toml limits it to ultralytics_llm
-python -m pytest tests -v --cov --cov-report=xml:pytest-coverage.xml
-
-# Widget tests and coverage of js/chat.js, as CI's Widget job runs them (Bun, happy-dom DOM, fetch stubbed)
-bun install && bun test --coverage --coverage-reporter=lcov
-
-# Format and lint Python (config source of truth: [tool.ruff] in pyproject.toml)
-ruff format . && ruff check --fix .
-
-# Rebuild the minified widget (same flags as minify.yml)
+bun install --frozen-lockfile && bun test --coverage --coverage-reporter=lcov
 terser js/chat.js -o js/chat.min.js -c -m --comments false
 ```
 
-CI (`ci.yml`) runs the Python coverage command above on ubuntu/macos/windows × Python 3.10 and 3.15 (`requires-python >=3.10` is the floor) and the widget tests once on ubuntu; both upload to Codecov under the `python` and `javascript` flags. Pytest `addopts` in pyproject.toml adds `--doctest-modules`, so docstring examples in the tested paths must run.
+The `bun` line is CI's Widget job; the `terser` line matches `minify.yml`. CI (`ci.yml`) runs the Python tests (with `--cov`) on ubuntu/macos/windows × Python 3.10 and 3.15 (`requires-python >=3.10`, Ruff `target-version = "py310"`) and the widget tests once on ubuntu. `format.yml` runs Ruff, Prettier, codespell and Lychee but sets `biome: false` (Biome would reformat the generated `js/chat.min.js`); `biome.json` applies only when run locally.
 
-## Architecture
+## Where to look
 
-This repo ships the Ultralytics chat widget: `js/chat.js`, a single zero-dependency vanilla JS file (~1700 lines) defining the `UltralyticsChat` class (floating pill → modal with SSE-streamed chat, search mode via the `/chat`→`/search` URL swap, in-memory session ID from the `X-Session-ID` response header; localStorage stores only the pill position). It is delivered via jsDelivr CDN as `js/chat.min.js`. The Python package `ultralytics_llm` is a placeholder: `LLMClient.chat()` raises `NotImplementedError`, and only `__version__` and the constructor are real.
-
-- `js/chat.min.js` is generated: `minify.yml` re-minifies and commits it on PRs that touch `js/chat.js` — never hand-edit it.
-- `purge-cdn.yml` purges the jsDelivr cache on pushes to main touching `js/**` and after the "Tag and Release" workflow completes.
-- Releases are manual: `tag.yml` is `workflow_dispatch`-only and gated to repo `ultralytics/llm` with actor `glenn-jocher`; it creates a git tag and GitHub release. There is no PyPI publish workflow.
-- The package version lives in `ultralytics_llm/__init__.py` (`__version__`) and is read dynamically by setuptools.
-- `examples/web/demo.html` is a standalone local demo; open it directly in a browser without a server or build step.
+- Chat widget (the product): `js/chat.js`, one zero-dependency `UltralyticsChat` class; config defaults live in its constructor.
+- Widget tests: `tests/chat.test.js` (Bun + happy-dom, the only npm dev dependency; `fetch` stubbed, no network).
+- Python package: `ultralytics_llm/` is a placeholder; `LLMClient.chat()` raises `NotImplementedError`.
+- User docs for widget config and the backend contract: `README.md` and `docs/API.md`; update both when either changes.
+- Local demo: `examples/web/demo.html` loads `../../js/chat.js` directly, no server or build.
 
 ## Conventions
 
-- Ultralytics Actions (`format.yml`) pushes auto-format commits to PR branches: Ruff + docformatter for Python, Prettier for YAML/JSON/Markdown, codespell, and AGPL-3.0 license headers — don't add or revert headers manually.
-- Ruff config: line length 120, `target-version = "py310"`, Google docstring convention, `docstring-code-format = true`; only the `UP` lint rules are selected.
-- JS style comes from `biome.json` (2-space indent, width 120, double quotes, semicolons); `format.yml` has `biome: false`, so run Biome locally if you touch `js/chat.js`.
-- Tests live in `tests/` and run offline — no test hits the live network. `tests/chat.test.js` drives the real widget in a happy-dom DOM (the only npm dev dependency, in `package.json`/`bun.lock`) with `fetch` stubbed at the network boundary.
-- To release: bump `__version__` in `ultralytics_llm/__init__.py`, merge, then run the "Tag and Release" workflow manually with the new tag name.
+- `js/chat.min.js` is generated: `minify.yml` rebuilds and commits it on same-repo PRs that touch `js/chat.js` (not on fork PRs). Never hand-edit it.
+- Widget releases are git tags (`v0.2.x`) created by the manual, maintainer-only `tag.yml`; they do not track `ultralytics_llm.__version__` (still `0.0.2`), so widget PRs need no version bump. There is no PyPI publish.
+- `purge-cdn.yml` purges the jsDelivr `@main`/`@master`/`@latest` caches on pushes to `main` touching `js/**` and after each release, so a merge reaches `@main` embeds immediately.
+
+## Pitfalls
+
+- The HTTP contract is public and served by a separately deployed backend: chat `POST apiUrl` with `messages`, `session_id`, `context`, `analytics` and optional `instructions`/`edit_index`/`tools`, answered by SSE `data: {"content"}`, `{"error"}` or `[DONE]` plus `X-Session-ID`/`X-Total-User-Messages`/`X-Active-User-Messages` headers; search swaps `/chat` for `/search` (`{query}` → `{results}`); feedback posts `{session_id, query_index, vote}` to `feedbackUrl` (default `/chat` → `/feedback`). Renaming a field breaks production.
+- The default `apiUrl` is the live production service used by every embed that does not override it.
+- `UltralyticsChat` is a singleton: the constructor returns the existing instance until `destroy()` clears it.
+- Session IDs live only in memory (new session per page load); `localStorage` holds only the dragged pill position.
