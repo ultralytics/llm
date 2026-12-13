@@ -152,7 +152,7 @@ const chat = new UltralyticsChat({
 });
 ```
 
-`UltralyticsChat` automatically injects document context (title, URL, path) into each request so your backend can provide page-aware responses. When `pageContent: true` is set, the widget also scrapes visible text from the page's `<main>` (or `[role=main]`) element (up to 5,000 characters), stripping scripts, styles, SVGs, canvases, `aria-hidden` elements, and elements marked with `data-chat-ignore`. This gives the AI full awareness of what the user is currently viewing. When disabled (default), the widget falls back to the page's `<meta name="description">` tag.
+`UltralyticsChat` automatically injects document context (title, URL, path) into each request so your backend can provide page-aware responses. When `pageContent: true` is set, the widget also scrapes text from the page's `<main>` (or `[role=main]`) element (up to 5,000 characters), stripping scripts, styles, SVGs, canvases, `aria-hidden` elements, and elements marked with `data-chat-ignore`. This gives the AI full awareness of what the user is currently viewing. When disabled (default), the widget falls back to the page's `<meta name="description">` tag.
 
 ### API Requirements
 

@@ -230,7 +230,7 @@ The package also exposes `ultralytics_llm.__version__` so you can pin features p
 
 ### JavaScript
 
-`sendMessage()` never rejects: network, HTTP and stream errors are caught, shown as a friendly fallback bubble with a bug-report link, and logged with `console.error("Chat error:", err)`.
+`sendMessage()` never rejects. In chat mode, network, HTTP and stream errors are shown as a fallback bubble with a bug-report link and logged with `console.error("Chat error:", err)`; in search mode, they are shown as a "Search error" message and logged with `console.error("Search error:", err)`.
 
 ### Python
 
