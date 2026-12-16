@@ -19,6 +19,10 @@ updates:
     schedule:
       interval: weekly
       time: "04:00"
+    groups:
+      bun-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
     labels:
       - dependencies
