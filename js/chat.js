@@ -1585,7 +1585,7 @@ class UltralyticsChat {
     const start = find(clean);
     if (start < 0) return null;
     if (start) return [[start, start + rows.length - 1]];
-    // A single fence may quote several separate, explicitly labelled statements.
+    // A single fence may quote several separate, explicitly labeled statements.
     if (!rows.every((row) => label.test(row))) return [];
     const ranges = [];
     for (const row of clean) {
@@ -1616,7 +1616,8 @@ class UltralyticsChat {
       const anchors = this.qsa(selector, p);
       if (anchors.length !== 1) continue;
       const [link] = anchors;
-      const standalone = p.textContent.trim().replace(/^(?:source|(?:github )?(?:perma)?link):\s*/i, "") === link.textContent.trim();
+      const standalone =
+        p.textContent.trim().replace(/^(?:source|(?:github )?(?:perma)?link):\s*/i, "") === link.textContent.trim();
       const before = link.previousSibling;
       if (standalone || (!link.nextSibling && (before?.nodeName === "BR" || /[:\n]\s*$/.test(before?.textContent))))
         citations.push({ link, standalone, heading });
@@ -1678,10 +1679,13 @@ class UltralyticsChat {
       const covers = citation.start <= start && citation.end >= ranges.at(-1)[1];
       if (!covers && !(ranges.length === 1 && disjoint)) continue;
 
-      const intro = /^(?:here(?: is|'s) (?:the |a )?)?(?:clickable )?(?:github )?(?:perma)?link (?:to|for) lines? \d+(?:[-–]\d+)?:$/i;
-      const github = /^(?:you can )?(?:view|see|open) (?:this|the) (?:line|code|source) (?:directly )?on github(?: here)?:$/i;
+      const intro =
+        /^(?:here(?: is|'s) (?:the |a )?)?(?:clickable )?(?:github )?(?:perma)?link (?:to|for) lines? \d+(?:[-–]\d+)?:$/i;
+      const github =
+        /^(?:you can )?(?:view|see|open) (?:this|the) (?:line|code|source) (?:directly )?on github(?: here)?:$/i;
       const label = paragraph.textContent.trimEnd().slice(0, -link.textContent.length).trim();
-      const redundant = standalone || (paragraph.querySelectorAll("a").length === 1 && (intro.test(label) || github.test(label)));
+      const redundant =
+        standalone || (paragraph.querySelectorAll("a").length === 1 && (intro.test(label) || github.test(label)));
       if (ranges.length === 1 && redundant && (disjoint || (citation.start === start && citation.end === end))) {
         if (disjoint) {
           link.classList.add("ult-source-original");
@@ -1891,7 +1895,12 @@ class UltralyticsChat {
         copyCode.title = "Copy " + range;
         copyCode.onclick = () =>
           navigator.clipboard
-            ?.writeText(text.split("\n").slice(low - 1, high).join("\n"))
+            ?.writeText(
+              text
+                .split("\n")
+                .slice(low - 1, high)
+                .join("\n"),
+            )
             .then(() => this.flashTooltip(copyCode, "Code copied"))
             .catch(console.error);
       }
