@@ -78,13 +78,13 @@ When the host has the files used for an answer, pass one `{ url, text }` object 
 
 ```js
 const chat = new UltralyticsChat({
-  apiUrl,
-  ui: {
-    snippetSource: [
-      { url: callerUrl, text: callerText },
-      { url: implementationUrl, text: implementationText },
-    ],
-  },
+    apiUrl,
+    ui: {
+        snippetSource: [
+            { url: callerUrl, text: callerText },
+            { url: implementationUrl, text: implementationText },
+        ],
+    },
 });
 ```
 
@@ -92,7 +92,7 @@ Each fenced quote is matched independently. A source link attached to the quote 
 
 A GitHub citation can follow the snippet after explanatory paragraphs. When the answer has one code block, one matched range and one link to that file at the same commit, the widget also looks past simple **Explanation**, **Source** and **Permalink** headings. Other headings end the search.
 
-The preview footer links to the matched lines. A standalone citation to the same range is folded into the preview. If a standalone citation points to a disjoint range, **Original link** in the header preserves that destination. Wider ranges, links to the whole file and links embedded in explanatory text remain in the answer. Matching allows a common indentation change, trailing whitespace and added line labels such as `// Line 73: …`. Separate labelled statements can resolve to separate ranges. Edited or ambiguous snippets retain their original formatting. This works locally without a download and leaves the original message intact for copying or export.
+The preview footer links to the matched lines. A standalone citation to the same range is folded into the preview. If a standalone citation points to a disjoint range, **Original link** in the header preserves that destination. Wider ranges, links to the whole file and links embedded in explanatory text remain in the answer. Matching allows a common indentation change, trailing whitespace and added line labels such as `// Line 73: …`. Separate labeled statements can resolve to separate ranges. Edited or ambiguous snippets retain their original formatting. This works locally without a download and leaves the original message intact for copying or export.
 
 Other previews appear below the block that cites the source. In fenced code, a trailing `//` or `#` comment can contain a permalink, optionally prefixed with a label such as `Line 45:`. The original code stays unchanged. Each distinct range in a snippet can be opened separately. Previews of the same file and commit share one download and reuse syntax highlighting within a reply.
 
