@@ -57,6 +57,7 @@ class UltralyticsChat {
       },
       ui: {
         autoOpenSource: d(config.ui, "autoOpenSource", false),
+        snippetSource: d(config.ui, "snippetSource", null),
         placeholder: d(config.ui, "placeholder", "Ask anything…"),
         copyText: d(config.ui, "copyText", "Copy thread"),
         downloadText: d(config.ui, "downloadText", "Download thread"),
@@ -460,8 +461,12 @@ class UltralyticsChat {
       .ult-message th{font-weight:600}
       .ult-source{margin-top:10px;background:var(--ult-bg-code);border:1px solid var(--ult-code-border);border-radius:10px;overflow:hidden}
       .ult-source summary{cursor:pointer;padding:9px 12px;font:12px/1.5 ui-monospace,monospace;color:var(--ult-text-muted);overflow-wrap:anywhere}
+      .ult-message a.ult-source-original{color:var(--ult-text-secondary);font:12px/1.5 system-ui;margin-left:8px;white-space:nowrap}
       .ult-message .ult-source pre{display:flex;align-items:flex-start;margin:0;padding:0;max-height:min(318px,40vh);border:0;border-block:1px solid var(--ult-code-border);border-radius:0;overflow:auto;overflow-anchor:none}
       .ult-message .ult-source pre code{flex:1 0 auto;padding:0 12px;white-space:pre;overflow:visible;font:12px/21px ui-monospace,monospace;border-radius:0;background:transparent}
+      .ult-source-snippet pre{height:calc(var(--snippet-rows) * 21px + 2px)}
+      .ult-source-copy{background:none;border:0;color:var(--ult-text-secondary);cursor:pointer;font:inherit;padding:5px}
+      .ult-source-copy:hover{color:var(--ult-text)}
       .ult-source-gutter{position:sticky;left:0;background:var(--ult-bg-code);border-right:1px solid var(--ult-code-border);user-select:none}
       .ult-source-gutter button{display:block;background:none;border:none;padding:0 10px;width:100%;text-align:right;cursor:pointer;font:12px/21px ui-monospace,monospace;color:var(--ult-text-secondary)}
       .ult-source-gutter button:hover{text-decoration:underline}
@@ -1533,32 +1538,213 @@ class UltralyticsChat {
     this.addMessageActions(group);
   }
 
-  addSourcePreviews(message) {
-    for (const href of new Set(this.qsa("a", message).map((a) => a.href))) {
-      const match =
-        /^https:\/\/github\.com\/ultralytics\/([\w.-]+)\/blob\/([a-f0-9]{40})\/([\w./-]+)#L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?$/.exec(
-          href,
-        );
-      if (!match) continue;
-      const [, repo, sha, path, start, end = start] = match;
-      const source = { href, repo, sha, path, start: Number(start), end: Number(end) };
-      if (source.end < source.start) continue;
+  sourceLink(href) {
+    const match =
+      /^https:\/\/github\.com\/ultralytics\/([\w.-]+)\/blob\/([a-f0-9]{40})\/([\w./-]+)#L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?$/.exec(
+        href,
+      );
+    if (!match || new URL(href).href !== href) return null;
+    const [, repo, sha, path, start, end = start] = match;
+    if (Number(end) < Number(start)) return null;
+    return { href, repo, sha, path, start: Number(start), end: Number(end) };
+  }
 
-      const details = this.el("details", "ult-source");
-      const title = this.el("summary");
-      title.textContent = path + " · " + new URL(href).hash.slice(1);
-      details.append(title);
-      message.append(details);
+  sourceRange(start, end) {
+    return "L" + start + (start === end ? "" : "-L" + end);
+  }
+
+  sourceCard({ path, href }) {
+    const details = this.el("details", "ult-source");
+    const title = this.el("summary");
+    title.textContent = path + " · " + new URL(href).hash.slice(1);
+    details.append(title);
+    return details;
+  }
+
+  // Verify complete lines against the supplied revision. Model line numbers are never used as evidence.
+  snippetRanges(code, lines) {
+    const label = /[ \t]+(?:\/\/|#)[ \t]*Lines?[ \t]+\d+(?:[-–]\d+)?:.*$/i;
+    const rows = code.trimEnd().split("\n");
+    const clean = rows.map((row) => row.replace(label, "").trimEnd());
+    if (!clean.some((row) => /\w/.test(row))) return [];
+    const find = (part) => {
+      let start = 0;
+      for (let i = 0; i <= lines.length - part.length; i++) {
+        if (lines[i].trimStart() !== part[0].trimStart()) continue;
+        const indent = lines[i].length - part[0].length;
+        const matches = part.every((row, j) => {
+          const line = lines[i + j];
+          return row ? line.length - row.length === indent && row.trimStart() === line.trimStart() : !line;
+        });
+        if (!matches) continue;
+        if (start) return -1; // Repeated in this file, so another file cannot be a unique match either.
+        start = i + 1;
+      }
+      return start;
+    };
+    const start = find(clean);
+    if (start < 0) return null;
+    if (start) return [[start, start + rows.length - 1]];
+    // A single fence may quote several separate, explicitly labelled statements.
+    if (!rows.every((row) => label.test(row))) return [];
+    const ranges = [];
+    for (const row of clean) {
+      const n = find([row]);
+      if (n < 0) return null;
+      const last = ranges.at(-1);
+      if (!n || (last && n <= last[1])) return [];
+      if (last && n === last[1] + 1) last[1] = n;
+      else ranges.push([n, n]);
+    }
+    return ranges;
+  }
+
+  snippetCitations(block, selector, single) {
+    // Only bridge formatting headings when the answer has one unambiguous quote and citation.
+    const citations = [];
+    let heading;
+    for (let p = block.nextElementSibling; p; p = p.nextElementSibling) {
+      if (single && p.matches("h1,h2,h3") && !p.children.length) {
+        const label = p.textContent.trim();
+        if (/^explanation:?$/i.test(label)) continue;
+        if (/^(?:github )?(?:permalink|source):?$/i.test(label)) {
+          heading = p;
+          continue;
+        }
+      }
+      if (!p.matches("p") || /^#{4,6}\s|^---$/m.test(p.textContent)) break;
+      const anchors = this.qsa(selector, p);
+      if (anchors.length !== 1) continue;
+      const [link] = anchors;
+      const standalone = p.textContent.trim().replace(/^(?:source|(?:github )?(?:perma)?link):\s*/i, "") === link.textContent.trim();
+      const before = link.previousSibling;
+      if (standalone || (!link.nextSibling && (before?.nodeName === "BR" || /[:\n]\s*$/.test(before?.textContent))))
+        citations.push({ link, standalone, heading });
+    }
+    return citations;
+  }
+
+  matchSnippet(code, files, citations) {
+    // A citation may identify the file, but the quoted text must establish the lines.
+    const targets = new Set(citations.map(({ link }) => link.href.split("#")[0]));
+    for (const [url] of code.matchAll(/https:\/\/github\.com\/[^\s#]+/g)) targets.add(url);
+    if (targets.size > 1) return;
+    let match;
+    for (const [url, file] of files) {
+      if (!file || (targets.size && !targets.has(url))) continue;
+      file.lines ??= file.text.split("\n").map((line) => line.trimEnd());
+      const ranges = this.snippetRanges(code, file.lines);
+      if (!ranges) return;
+      if (!ranges.length) continue;
+      if (match) return;
+      match = { url, file, ranges };
+    }
+    return match;
+  }
+
+  mergeSourceSnippets(message, links, files) {
+    const blocks = this.qsa(".ult-code-block", message);
+    if (!blocks.length) return;
+    const selector = 'a[href^="https://github.com/"][href*="/blob/"]';
+    const single = blocks.length === 1 && message.querySelectorAll(selector).length === 1;
+    for (const block of blocks) {
+      const code = block.querySelector("code");
+      if (!code) continue;
+      const citations = this.snippetCitations(block, selector, single);
+      const match = this.matchSnippet(code.textContent, files, citations);
+      if (!match) continue;
+      const { url, file, ranges } = match;
+      for (const [start, end] of ranges) {
+        const href = url + "#" + this.sourceRange(start, end);
+        const source = this.sourceLink(href);
+        const details = this.sourceCard(source);
+        details.classList.add("ult-source-snippet");
+        details.open = true;
+        const pre = this.el("pre");
+        details.append(pre);
+        block.before(details);
+        this.renderSource(pre, source, file);
+        links.add(href);
+      }
+      const card = block.previousElementSibling;
+      block.remove();
+      if (citations.length !== 1) continue;
+      const [{ link, standalone, heading }] = citations;
+      const citation = this.sourceLink(link.href);
+      if (!citation) continue;
+      const paragraph = link.closest("p");
+      const [[start, end]] = ranges;
+      const disjoint = citation.end < start || citation.start > end;
+      const covers = citation.start <= start && citation.end >= ranges.at(-1)[1];
+      if (!covers && !(ranges.length === 1 && disjoint)) continue;
+
+      const intro = /^(?:here(?: is|'s) (?:the |a )?)?(?:clickable )?(?:github )?(?:perma)?link (?:to|for) lines? \d+(?:[-–]\d+)?:$/i;
+      const github = /^(?:you can )?(?:view|see|open) (?:this|the) (?:line|code|source) (?:directly )?on github(?: here)?:$/i;
+      const label = paragraph.textContent.trimEnd().slice(0, -link.textContent.length).trim();
+      const redundant = standalone || (paragraph.querySelectorAll("a").length === 1 && (intro.test(label) || github.test(label)));
+      if (ranges.length === 1 && redundant && (disjoint || (citation.start === start && citation.end === end))) {
+        if (disjoint) {
+          link.classList.add("ult-source-original");
+          link.title = "Original citation · " + link.hash.slice(1);
+          link.textContent = "Original link ↗";
+          card.querySelector("summary").append(link);
+        }
+        if (heading && paragraph.previousElementSibling === heading && !paragraph.nextElementSibling) heading.remove();
+        paragraph.remove();
+      }
+      links.add(link.href);
+    }
+  }
+
+  addSourcePreviews(message) {
+    const links = new Set();
+    const files = new Map();
+    const citations = [];
+    if (!message.querySelector('.ult-code-block, a[href^="https://github.com/ultralytics/"]')) return;
+    const local = this.config.ui.snippetSource;
+    for (const entry of Array.isArray(local) ? local : [local]) {
+      if (typeof entry?.url !== "string" || !this.sourceLink(entry.url + "#L1")) continue;
+      const file = this.sourceFile(entry.text);
+      if (!file) continue;
+      // Two different texts cannot both represent the same pinned file.
+      if (!files.has(entry.url)) files.set(entry.url, file);
+      else if (files.get(entry.url)?.text !== file.text) files.set(entry.url, null);
+    }
+    if (files.size) this.mergeSourceSnippets(message, links, files);
+    for (const block of message.children) {
+      if (block.matches(".ult-source")) continue;
+      if (block.matches(".ult-code-block")) {
+        const code = block.querySelector("code").textContent;
+        // Fenced code stays literal. Only explicit trailing source comments count as citations.
+        const comments = /(?:^|[ \t])(?:\/\/|#)[ \t]*(?:Lines?[ \t]+\d+(?:[-–]\d+)?:[ \t]*)?(https:\/\/\S+)[ \t]*$/gim;
+        const urls = [...code.matchAll(comments)].map((match) => match[1]);
+        for (const href of new Set(urls)) citations.push([href, block.nextSibling]);
+      } else {
+        for (const { href } of this.qsa("a", block)) {
+          if (!links.has(href)) citations.push([href, block.nextSibling]);
+          links.add(href);
+        }
+      }
+    }
+    for (const [href, before] of citations) {
+      const source = this.sourceLink(href);
+      if (!source) continue;
+      const details = this.sourceCard(source);
+      message.insertBefore(details, before);
       details.ontoggle = async () => {
         if (!details.open) return;
         details.ontoggle = null;
         const pre = this.el("pre", "", "Loading source…");
         details.append(pre);
+        const key = href.split("#")[0];
         try {
-          const file = await this.fetchSource(source);
-          if (!file) return details.remove();
+          if (!files.get(key)) files.set(key, this.fetchSource(source));
+          const file = await files.get(key);
+          if (!file) files.delete(key);
+          if (!file || source.end > file.count) return details.remove();
           if (details.isConnected) this.renderSource(pre, source, file);
         } catch (error) {
+          files.delete(key);
           details.remove();
           console.error("Source preview failed", error);
         }
@@ -1566,7 +1752,7 @@ class UltralyticsChat {
     }
   }
 
-  async fetchSource({ repo, sha, path, end }) {
+  async fetchSource({ repo, sha, path }) {
     const url = `https://raw.githubusercontent.com/ultralytics/${repo}/${sha}/${path}`;
     let text = "";
     try {
@@ -1592,9 +1778,14 @@ class UltralyticsChat {
       if (error instanceof TypeError || error.name === "TimeoutError" || error.name === "AbortError") return null;
       throw error;
     }
+    return this.sourceFile(text);
+  }
+
+  sourceFile(text) {
+    if (typeof text !== "string" || text.length > 256000) return null;
     text = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
     const count = text.split("\n").length;
-    if (!text || text.includes("\0") || end > count || count > 4000) return null;
+    if (!text || text.includes("\0") || count > 4000) return null;
     return { text, count };
   }
 
@@ -1627,17 +1818,20 @@ class UltralyticsChat {
     this.focusInput();
   }
 
-  renderSource(pre, { href, sha, path, start, end }, { text, count }) {
+  renderSource(pre, { href, sha, path, start, end }, file) {
+    const { text, count } = file;
     const details = pre.parentElement;
     const gutter = this.el("span", "ult-source-gutter");
     gutter.setAttribute("role", "toolbar");
     gutter.setAttribute("aria-orientation", "vertical");
     gutter.setAttribute("aria-label", "Source lines. Use Up and Down to move. Hold Shift to select a range.");
-    const code = this.el("code");
-    code.textContent = text;
-    const lang = path.split(".").pop();
-    if (window.hljs?.getLanguage?.(lang)) code.classList.add("lang-" + lang);
-    else code.classList.add("nohighlight");
+    const code = file.highlighted?.cloneNode(true) || this.el("code");
+    if (!file.highlighted) {
+      code.textContent = text;
+      const lang = path.split(".").pop();
+      if (window.hljs?.getLanguage?.(lang)) code.classList.add("lang-" + lang);
+      else code.classList.add("nohighlight");
+    }
     for (let n = 1; n <= count; n++) {
       const button = this.el("button");
       button.type = "button";
@@ -1649,6 +1843,7 @@ class UltralyticsChat {
     }
     pre.replaceChildren(gutter, code);
     this.highlight(details);
+    if (code.dataset.highlighted) file.highlighted = code;
 
     const footer = this.el("footer");
     const link = this.el("a");
@@ -1668,6 +1863,13 @@ class UltralyticsChat {
     const ask = this.el("button", "ult-source-ask", "Ask AI");
     ask.type = "button";
     footer.append(revision, link, copy, ask);
+    let copyCode;
+    if (details.classList.contains("ult-source-snippet")) {
+      pre.style.setProperty("--snippet-rows", end - start + 5);
+      copyCode = this.el("button", "ult-source-copy", "Copy code");
+      copyCode.type = "button";
+      revision.after(copyCode);
+    }
     details.append(footer);
 
     let anchor = start;
@@ -1682,9 +1884,17 @@ class UltralyticsChat {
       const lineHeight = parseFloat(getComputedStyle(code).lineHeight);
       pre.style.setProperty("--source-y", (low - 1) * lineHeight + "px");
       pre.style.setProperty("--source-height", (high - low + 1) * lineHeight + "px");
-      link.hash = "L" + low + (high === low ? "" : "-L" + high);
-      const range = link.hash.slice(1);
+      const range = this.sourceRange(low, high);
+      link.hash = range;
       link.textContent = range + " on GitHub ↗";
+      if (copyCode) {
+        copyCode.title = "Copy " + range;
+        copyCode.onclick = () =>
+          navigator.clipboard
+            ?.writeText(text.split("\n").slice(low - 1, high).join("\n"))
+            .then(() => this.flashTooltip(copyCode, "Code copied"))
+            .catch(console.error);
+      }
       revision.hidden = !initial;
       ask.hidden = initial;
       ask.title = "Ask about " + range;
