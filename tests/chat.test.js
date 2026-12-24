@@ -483,6 +483,7 @@ test("adds tools to the request and searches the docs", async () => {
 });
 
 const sha = "a".repeat(40);
+const snippet = (code) => ["```rust", code, "```"].join("\n");
 const blob = `https://github.com/ultralytics/inference/blob/${sha}/src/matching.rs`;
 const raw = `https://raw.githubusercontent.com/ultralytics/inference/${sha}/src/matching.rs`;
 
@@ -724,4 +725,289 @@ test("attaches only the selected lines to one explicit follow-up and preserves t
   chat.refs.send.click();
   await until(() => !chat.isStreaming);
   expect(calls.at(-1).body.messages[0].content).toBe("Next");
+});
+
+test("keeps pinned comment citations next to each snippet and shares one file across ranges", async () => {
+  chat = new UltralyticsChat({ apiUrl: API, ui: { autoOpenSource: true } });
+  let highlights = 0;
+  window.hljs = {
+    getLanguage: (lang) => lang === "rs",
+    highlightElement(el) {
+      if (el.closest(".ult-source")) highlights++;
+      el.dataset.highlighted = "yes";
+    },
+  };
+  const first = `let cost = iou.clone(); // Line 1: ${blob}#L1`;
+  const second = `let x = 1; // Line 2: ${blob}#L2\nlet y = 2; // ${blob}#L3-L4`;
+  const content = [
+    snippet(first),
+    "Next block",
+    snippet(second),
+    snippet(`# ${blob}#L1\n# ${blob}#L1`),
+    snippet(`let url = "${blob}#L3";\n// ${blob}#L2extra\n// ${blob.replace(sha, "main")}#L1`),
+    `[Last](${blob}#L4)`,
+  ].join("\n\n");
+  serve({ "/chat": () => sse([event({ content })]), [raw]: () => new Response("one\ntwo\nthree\nfour") });
+  chat.toggle(true);
+  await chat.sendMessage("Find each source");
+  const message = chat.qs(".ult-message.assistant", chat.refs.messages);
+  const blocks = chat.qsa(".ult-code-block", message);
+  const cards = chat.qsa(".ult-source", message);
+  const ranges = cards.map((card) => card.querySelector("summary").textContent.split(" · ")[1]);
+  expect(ranges).toEqual(["L1", "L2", "L3-L4", "L1", "L4"]);
+  expect(cards.map((card) => card.open)).toEqual([true, false, false, false, false]);
+  expect(blocks[0].nextElementSibling).toBe(cards[0]);
+  expect(blocks[1].nextElementSibling).toBe(cards[1]);
+  expect(blocks[2].nextElementSibling).toBe(cards[3]);
+  expect(blocks[1].querySelector("code").textContent).toBe(second + "\n");
+  expect(chat.formatThread()).toEndWith(content);
+  cards[1].open = cards[2].open = true;
+  await until(() => chat.qsa(".ult-source footer", message).length === 3);
+  expect(calls.map((call) => call.url)).toEqual([API, raw]);
+  expect(highlights).toBe(1);
+  expect(cards[0].querySelector("code").textContent).toBe(cards[2].querySelector("code").textContent);
+  expect(cards[2].querySelector("footer a").hash).toBe("#L3-L4");
+  cards[2].querySelectorAll(".ult-source-gutter button")[3].click();
+  cards[2].querySelector(".ult-source-ask").click();
+  expect(chat.qs(".ult-source-context", chat.refs.modal).dataset.excerpt).toContain("4: four");
+  expect(cards[0].querySelector("footer a").hash).toBe("#L1");
+});
+
+test("merges unique snippets with local source while preserving edited or ambiguous examples", async () => {
+  const text = "    first();\n    let matches = (0..rows)\n        .collect();\n    first();\n    last();\n";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { autoOpenSource: true, snippetSource: { url: blob, text } } });
+  const content = [
+    snippet("let matches = (0..rows) // Line 73: Allocates\n    .collect();"),
+    `**Source:** [matching.rs](${blob}#L2-L3)`,
+    snippet("last();"),
+    snippet("first();"),
+    snippet("last(1);"),
+    snippet("last(); // keep this explanation"),
+  ].join("\n\n");
+  serve({ "/chat": () => sse([event({ content })]) });
+  chat.toggle(true);
+  await chat.sendMessage("Show snippets");
+  const msg = chat.qs(".ult-message.assistant", chat.refs.messages);
+  const cards = chat.qsa(".ult-source", msg);
+  expect(cards.map((c) => c.querySelector("footer a")?.hash)).toEqual(["#L2-L3", "#L5"]);
+  expect(cards.every((c) => c.open)).toBe(true);
+  expect(chat.qsa(".ult-code-block code", msg).map((c) => c.textContent.trim())).toEqual([
+    "first();",
+    "last(1);",
+    "last(); // keep this explanation",
+  ]);
+  expect(msg.querySelector("p a")).toBeNull();
+  expect(chat.formatThread()).toEndWith(content);
+  cards[0].querySelector(".ult-source-copy").click();
+  expect(await navigator.clipboard.readText()).toBe("    let matches = (0..rows)\n        .collect();");
+  cards[1].querySelectorAll(".ult-source-gutter button")[3].click();
+  cards[1].querySelector(".ult-source-copy").click();
+  expect(await navigator.clipboard.readText()).toBe("    first();");
+  cards[1].querySelector(".ult-source-ask").click();
+  expect(chat.qs(".ult-source-context", chat.refs.modal).dataset.excerpt).toContain("4:     first();");
+  expect(calls.map((call) => call.url)).toEqual([API]);
+});
+
+test("keeps function previews in their sections when citations include documentation", () => {
+  const text = "fn first() {\n    run();\n}\n/// Second function\nfn second() {\n    run();\n}";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const section = (name, code, range) =>
+    [`### ${name}`, snippet(code), `**Source:** [matching.rs](${blob}#${range})`].join("\n");
+  const msg = chat.addMessageToUI(
+    "assistant",
+    [
+      section("First", text.split("///")[0].trim(), "L1-L3"),
+      section("Second", text.slice(text.indexOf("fn second")), "L4-L7"),
+    ].join("\n\n"),
+  );
+  expect([...msg.children].map((node) => node.tagName)).toEqual(["H3", "DETAILS", "H3", "DETAILS", "P"]);
+  expect(chat.qsa("details footer a", msg).map((a) => a.hash)).toEqual(["#L1-L3", "#L5-L7"]);
+  expect(msg.querySelector("p a").href).toBe(blob + "#L4-L7");
+});
+
+test("distinguishes a disjoint citation from the quoted line without duplicating the preview", async () => {
+  const text = "let cost = iou.clone();\nif fuse_score {";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const content = snippet("let cost = iou.clone();") + `\n\n[matching.rs](${blob}#L2)`;
+  serve({ "/chat": () => sse([event({ content })]) });
+  chat.toggle(true);
+  await chat.sendMessage("Where is the copy?");
+  const msg = chat.qs(".ult-message.assistant", chat.refs.messages);
+  expect(msg.querySelectorAll("details")).toHaveLength(1);
+  expect(msg.querySelector("footer a").hash).toBe("#L1");
+  const original = msg.querySelector("summary a");
+  expect(msg.querySelectorAll("a")).toHaveLength(2);
+  expect(original.href).toBe(blob + "#L2");
+  expect(original.title).toContain("L2");
+  expect(msg.querySelector("p")).toBeNull();
+  expect(chat.formatThread()).toEndWith(content);
+});
+
+test("pairs a trailing permalink with its snippet across prose without crossing sections", () => {
+  const text = "let mut cost = iou.clone();\nif fuse_score {";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const quote = snippet("let mut cost = iou.clone();");
+  const explanation = "This line **always runs** before the score check.";
+  const source = `[matching.rs](${blob}#L2)`;
+  const show = (tail) => chat.addMessageToUI("assistant", [quote, explanation, tail].join("\n\n"));
+  const lead = "Here is the clickable GitHub permalink to line 2:";
+  const msg = show(lead + "\n" + source);
+  expect(msg.querySelectorAll("details")).toHaveLength(1);
+  expect(msg.querySelector("footer a").hash).toBe("#L1");
+  expect(msg.querySelector("strong").textContent).toBe("always runs");
+  expect(msg.textContent).not.toContain(lead);
+  expect(msg.querySelector("p a")).toBeNull();
+  expect(msg.querySelector("summary a").hash).toBe("#L2");
+  const prose = "This changes the score, but leaves the input intact:";
+  expect(show(prose + "\n" + source).textContent).toContain(prose);
+  for (const boundary of ["### Next", "#### Next", "---", snippet("edited();"), `[Other](${blob}#L1)`]) {
+    const separate = show(boundary + "\n\n" + source);
+    expect(separate.querySelector(".ult-source-original")).toBeNull();
+    expect(separate.querySelectorAll("details")).toHaveLength(2);
+  }
+});
+
+test("folds a unique permalink section into one matched snippet without losing the original URL", () => {
+  const text = "let mut cost = iou.clone();\nif fuse_score {";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const quote = snippet("let mut cost = iou.clone();");
+  const intro = "You can view this line directly on GitHub here:  \n";
+  const show = (n, extra = "") => {
+    const citation = intro + `[matching.rs](${blob}#L${n})`;
+    const parts = [quote, "### Explanation", "Always runs.", extra, "### Permalink", citation];
+    return chat.addMessageToUI("assistant", parts.join("\n\n"));
+  };
+  for (const n of [1, 2]) {
+    const msg = show(n);
+    expect(msg.querySelectorAll("details")).toHaveLength(1);
+    expect(msg.querySelector("footer a").hash).toBe("#L1");
+    expect(msg.querySelectorAll("a")).toHaveLength(n);
+    expect(msg.querySelector("summary a")?.hash).toBe(n === 2 ? "#L2" : undefined);
+    expect(msg.textContent).not.toContain("Permalink");
+    expect(msg.textContent).toContain("Always runs.");
+  }
+  const direct = chat.addMessageToUI("assistant", quote + `\n\n**GitHub Link:** [matching.rs](${blob}#L1-L1)`);
+  expect(direct.querySelectorAll("a")).toHaveLength(1);
+  expect(direct.querySelector("footer a").hash).toBe("#L1");
+  for (const extra of [snippet("other();"), `[See also](${blob}#L1)`, "### Unrelated"]) {
+    const msg = show(2, extra);
+    expect(msg.querySelectorAll("details")).toHaveLength(2);
+    expect(msg.textContent).toContain("Permalink");
+  }
+});
+
+test("matches quotes across supplied files without guessing between identical lines", async () => {
+  const other = blob.replace("matching.rs", "oc_sort.rs");
+  const first = { url: blob, text: "shared();\ncopy();\nrepeat();\nrepeat();" };
+  const second = { url: other, text: "call();\nshared();\nrepeat();" };
+  const sources = [null, first, second, first, { url: other.replace(sha, "main"), text: second.text }];
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: sources } });
+  const content = [
+    snippet("call();"),
+    snippet("copy();"),
+    snippet("shared();"),
+    snippet("repeat();"),
+    snippet("shared();"),
+    `[source](${other}#L2)`,
+  ].join("\n\n");
+  const msg = chat.addMessageToUI("assistant", content);
+  expect(chat.qsa("footer a", msg).map((a) => a.href)).toEqual([other + "#L1", blob + "#L2", other + "#L2"]);
+  expect(chat.qsa(".ult-code-block code", msg).map((c) => c.textContent.trim())).toEqual(["shared();", "repeat();"]);
+  const link = chat.addMessageToUI("assistant", `[caller](${other}#L1-L2)`).querySelector("details");
+  link.open = true;
+  await until(() => link.querySelector("footer"));
+  expect(link.querySelector("code").textContent).toBe(second.text);
+  expect(calls).toHaveLength(0);
+});
+
+test("respects the exact revision and rejects conflicting contents for one URL", () => {
+  const older = blob.replace(sha, "b".repeat(40));
+  const sources = [
+    { url: blob, text: "same();" },
+    { url: older, text: "same();" },
+    { url: blob + ".py", text: "run()" },
+    { url: blob + ".py", text: "other()" },
+  ];
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: sources } });
+  const show = (code) => chat.addMessageToUI("assistant", snippet(code));
+  expect(show("same();").querySelector("details")).toBeNull();
+  expect(show("other()").querySelector("details")).toBeNull();
+  expect(show(`same(); // Line 1: ${older}#L1`).querySelector("footer a")?.href).toBe(older + "#L1");
+});
+
+test("reuses the supplied file for ordinary citations only at the same path and commit", async () => {
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text: "local\r\nsecond" } } });
+  const other = "b".repeat(40);
+  serve({
+    [raw.replace(sha, other)]: () => new Response("different commit"),
+    [raw.replace("matching.rs", "other.rs")]: () => new Response("different file"),
+  });
+  const urls = [blob + "#L2", blob.replace(sha, other) + "#L1", blob.replace("matching.rs", "other.rs") + "#L1"];
+  const msg = chat.addMessageToUI("assistant", urls.map((url) => `[file](${url})`).join(" "));
+  const cards = chat.qsa("details", msg);
+  for (const card of cards) card.open = true;
+  await until(() => msg.querySelectorAll("footer").length === 3);
+  expect(cards.map((c) => c.querySelector("code").textContent)).toEqual([
+    "local\nsecond",
+    "different commit",
+    "different file",
+  ]);
+  expect(calls).toHaveLength(2);
+});
+
+test("groups adjacent labelled lines, keeps gaps and rejects partial or reordered matches", () => {
+  const text = "first();\r\nsecond();\r\n\r\nlast();\r\n";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const show = (...rows) => {
+    const code = rows.map((row, i) => `${row} // Line ${i + 9}: ${blob}#L${i + 9}`).join("\n");
+    return chat.addMessageToUI("assistant", snippet(code));
+  };
+  const msg = show("first();", "second();", "last();");
+  expect(chat.qsa("details", msg).map((c) => c.querySelector("footer a")?.hash)).toEqual(["#L1-L2", "#L4"]);
+  expect(msg.querySelector(".ult-code-block")).toBeNull();
+  for (const other of [show("last();", "first();"), show("first();", "edited();")]) {
+    expect(other.querySelector(".ult-source-snippet")).toBeNull();
+    expect(other.querySelector(".ult-code-block")).not.toBeNull();
+  }
+});
+
+test("never attributes a snippet citing another file or revision to the local file", () => {
+  const text = "run();";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const other = blob.replace("matching.rs", "other.rs");
+  const urls = [other + "#L1", other, blob.replace(sha, "main") + "#L1", blob.replace(sha, "b".repeat(40)) + "#L1"];
+  for (const url of urls) {
+    const msg = chat.addMessageToUI("assistant", snippet(text) + `\n**Source:** [source](${url})`);
+    expect(msg.querySelector(".ult-source-snippet")).toBeNull();
+    expect(msg.querySelector(".ult-code-block code").textContent.trim()).toBe(text);
+    expect(msg.querySelector("p a").href).toBe(url);
+  }
+});
+
+test("retries a failed file and keeps a valid download after an out-of-bounds citation", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  serve({ [raw]: () => (calls.length === 1 ? new Response(null, { status: 404 }) : new Response("one\ntwo")) });
+  const msg = chat.addMessageToUI("assistant", [1, 99, 2].map((n) => `[file](${blob}#L${n})`).join(" "));
+  const [failed, invalid, valid] = chat.qsa("details", msg);
+  for (const card of [failed, invalid]) {
+    card.open = true;
+    await until(() => !card.isConnected);
+  }
+  valid.open = true;
+  await until(() => valid.querySelector("footer"));
+  expect(valid.querySelector("footer a").hash).toBe("#L2");
+  expect(calls.map((c) => c.url)).toEqual([raw, raw]);
+});
+
+test("a later reference to the caller does not disable the quoted source preview", () => {
+  const text = "let mut cost = iou.clone();\nif fuse_score {";
+  chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
+  const quote = snippet("let mut cost = iou.clone();");
+  const caller = blob.replace("matching.rs", "byte_tracker.rs") + "#L1";
+  for (const middle of [`**Source:** [matching.rs](${blob}#L1)`, "The copy always runs."]) {
+    const msg = chat.addMessageToUI("assistant", [quote, middle, `The caller is in [byte_tracker.rs](${caller}).`].join("\n\n"));
+    expect(msg.querySelector(".ult-source-snippet footer a")?.hash).toBe("#L1");
+    expect(msg.querySelector("p a").href).toBe(caller);
+    expect(msg.querySelectorAll("details")).toHaveLength(2);
+  }
 });
