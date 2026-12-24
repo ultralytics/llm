@@ -140,6 +140,7 @@ const chat = new UltralyticsChat({
 
   // User Interface
   ui: {
+    snippetSource: null, // Optional { url, text } or array of pinned files for local source previews
     autoOpenSource: false, // Automatically expand the first GitHub source preview in each new reply
     placeholder: "Ask anything…",
     copyText: "Copy thread",
@@ -155,7 +156,7 @@ const chat = new UltralyticsChat({
 
 `UltralyticsChat` automatically injects document context (title, URL, path) into each request so your backend can provide page-aware responses. When `pageContent: true` is set, the widget also scrapes text from the page's `<main>` (or `[role=main]`) element (up to 5,000 characters), stripping scripts, styles, SVGs, canvases, `aria-hidden` elements, and elements marked with `data-chat-ignore`. This gives the AI full awareness of what the user is currently viewing. When disabled (default), the widget falls back to the page's `<meta name="description">` tag.
 
-Open a [GitHub source preview](docs/API.md#github-source-previews) to inspect a citation in context. Select lines and choose **Ask AI** to include the numbered excerpt and its permalink in your next question.
+Open a [GitHub source preview](docs/API.md#github-source-previews) to inspect a citation in context. Pass one or more files through `ui.snippetSource` to match quoted code against the original text without another download. Select lines and choose **Ask AI** to include the numbered excerpt and its permalink in your next question.
 
 ### API Requirements
 
