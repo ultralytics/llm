@@ -56,6 +56,7 @@ class UltralyticsChat {
         ]),
       },
       ui: {
+        autoOpenSource: d(config.ui, "autoOpenSource", false),
         placeholder: d(config.ui, "placeholder", "Ask anything…"),
         copyText: d(config.ui, "copyText", "Copy thread"),
         downloadText: d(config.ui, "downloadText", "Download thread"),
@@ -457,6 +458,21 @@ class UltralyticsChat {
       .ult-message table{border-collapse:collapse;font-size:13px;border:1px solid var(--ult-border)}
       .ult-message th,.ult-message td{border:1px solid var(--ult-border);padding:6px 10px;text-align:left}
       .ult-message th{font-weight:600}
+      .ult-source{margin-top:10px;background:var(--ult-bg-code);border:1px solid var(--ult-code-border);border-radius:10px;overflow:hidden}
+      .ult-source summary{cursor:pointer;padding:9px 12px;font:12px/1.5 ui-monospace,monospace;color:var(--ult-text-muted);overflow-wrap:anywhere}
+      .ult-message .ult-source pre{display:flex;align-items:flex-start;margin:0;padding:0;max-height:min(318px,40vh);border:0;border-block:1px solid var(--ult-code-border);border-radius:0;overflow:auto;overflow-anchor:none}
+      .ult-message .ult-source pre code{flex:1 0 auto;padding:0 12px;white-space:pre;overflow:visible;font:12px/21px ui-monospace,monospace;border-radius:0;background:transparent}
+      .ult-source-gutter{position:sticky;left:0;background:var(--ult-bg-code);border-right:1px solid var(--ult-code-border);user-select:none}
+      .ult-source-gutter button{display:block;background:none;border:none;padding:0 10px;width:100%;text-align:right;cursor:pointer;font:12px/21px ui-monospace,monospace;color:var(--ult-text-secondary)}
+      .ult-source-gutter button:hover{text-decoration:underline}
+      .ult-source-gutter button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+      .ult-source pre .ult-source-gutter,.ult-message .ult-source pre code{background-image:linear-gradient(#438eff29,#438eff29);background-repeat:no-repeat;background-position:0 var(--source-y);background-size:100% var(--source-height)}
+      .ult-source footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:2px 10px;font-size:12px;color:var(--ult-text-secondary)}
+      .ult-source footer a{margin-left:auto;color:var(--ult-text);text-decoration:underline}
+      .ult-source-ask,.ult-source-context{border:0;border-radius:7px;background:#438eff24;color:var(--ult-primary);font:600 12px/18px system-ui;cursor:pointer;padding:5px 10px}
+      .ult-source-ask{order:-1}
+      .ult-source-ask:hover,.ult-source-context:hover{background:#438eff40}
+      .ult-source-context{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;margin-bottom:6px}
       .ult-code-block{position:relative;margin:6px 0}
       .ult-global-tooltip{position:fixed;background:#1f2937;background:light-dark(#1f2937,#374151);color:#fff;padding:6px 10px;border-radius:6px;font-size:11px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .1s;z-index:10003;transform:translate(-50%,-100%)}
       .ult-global-tooltip::after{content:'';position:absolute;top:100%;left:50%;transform:translateX(-50%);border:4px solid transparent;border-top-color:#1f2937;border-top-color:light-dark(#1f2937,#374151)}
@@ -752,12 +768,12 @@ class UltralyticsChat {
     });
     this.on(this.refs.send, "click", () => {
       if (this.isStreaming) this.stopStreaming();
-      else void this.sendMessage(this.refs.input.value.trim());
+      else this.sendDraft();
     });
     this.on(this.refs.input, "keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        void this.sendMessage(this.refs.input.value.trim());
+        this.sendDraft();
       }
       if (e.key === "Escape") {
         e.preventDefault();
@@ -1049,6 +1065,7 @@ class UltralyticsChat {
     const tagline = this.qs(".ult-subtle", this.refs.modal);
     this.refs.modal.dataset.mode = this.mode;
     if (this.mode === "search") {
+      this.qs(".ult-source-context", this.refs.modal)?.remove();
       if (this.refs.input) this.refs.input.placeholder = "Search for...";
       if (tagline)
         tagline.innerHTML = `<strong style="color: ${this.config.theme.primary}; font-weight: 700;">SEARCH</strong> · Find answers in our docs and guides`;
@@ -1105,6 +1122,22 @@ class UltralyticsChat {
     const label = name === "square" && this.isStreaming ? "Stop" : name === "arrowUp" ? "Send" : "Ready";
     this.refs.send.setAttribute("aria-label", label);
     this.refs.send.dataset.tooltip = label;
+  }
+
+  sendDraft() {
+    const { input, modal } = this.refs;
+    const sourceContext = this.qs(".ult-source-context", modal);
+    let question = input.value.trim();
+    if (!question || this.isStreaming) return;
+    if (sourceContext) {
+      question += sourceContext.dataset.excerpt;
+      if (question.length > this.config.maxMessageLength) {
+        this.flashTooltip(input, "Shorten the question or select fewer lines");
+        return;
+      }
+      sourceContext.remove();
+    }
+    void this.sendMessage(question);
   }
 
   updateComposerState() {
@@ -1214,6 +1247,7 @@ class UltralyticsChat {
   }
 
   clearSession() {
+    this.qs(".ult-source-context", this.refs.modal)?.remove();
     this.messages = [];
     this.sessionId = null;
     this.totalUserMessages = null;
@@ -1406,6 +1440,7 @@ class UltralyticsChat {
       if (renderTimer) clearTimeout(renderTimer);
       div.innerHTML = this.renderMarkdown(content, false);
       this.finalizeAssistantMessage(group);
+      if (this.config.ui.autoOpenSource) div.querySelector("details.ult-source")?.setAttribute("open", "");
       this.scrollToBottom();
       this.messages.push({ role: "assistant", content });
       this.updateFooter();
@@ -1491,8 +1526,206 @@ class UltralyticsChat {
   finalizeAssistantMessage(group) {
     if (!group || group.dataset.role !== "assistant") return;
     const messageDiv = group.querySelector(".ult-message.assistant");
-    if (messageDiv) this.highlight(messageDiv);
+    if (messageDiv) {
+      this.highlight(messageDiv);
+      this.addSourcePreviews(messageDiv);
+    }
     this.addMessageActions(group);
+  }
+
+  addSourcePreviews(message) {
+    for (const href of new Set(this.qsa("a", message).map((a) => a.href))) {
+      const match = /^https:\/\/github\.com\/ultralytics\/([\w.-]+)\/blob\/([a-f0-9]{40})\/([\w./-]+)#L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?$/.exec(href);
+      if (!match) continue;
+      const [, repo, sha, path, start, end = start] = match;
+      const source = { href, repo, sha, path, start: Number(start), end: Number(end) };
+      if (source.end < source.start) continue;
+
+      const details = this.el("details", "ult-source");
+      const title = this.el("summary");
+      title.textContent = path + " · " + new URL(href).hash.slice(1);
+      details.append(title);
+      message.append(details);
+      details.ontoggle = async () => {
+        if (!details.open) return;
+        details.ontoggle = null;
+        const pre = this.el("pre", "", "Loading source…");
+        details.append(pre);
+        try {
+          const file = await this.fetchSource(source);
+          if (!file) return details.remove();
+          if (details.isConnected) this.renderSource(pre, source, file);
+        } catch (error) {
+          details.remove();
+          console.error("Source preview failed", error);
+        }
+      };
+    }
+  }
+
+  async fetchSource({ repo, sha, path, end }) {
+    const url = `https://raw.githubusercontent.com/ultralytics/${repo}/${sha}/${path}`;
+    let text = "";
+    try {
+      const res = await fetch(url, {
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.pipeThrough(new TextDecoderStream("utf-8", { fatal: true })).getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += value;
+        if (text.length > 256000) {
+          await reader.cancel();
+          return null;
+        }
+      }
+    } catch (error) {
+      // Fetch and UTF-8 decoding failures leave the original link usable.
+      if (error instanceof TypeError || error.name === "TimeoutError" || error.name === "AbortError") return null;
+      throw error;
+    }
+    text = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+    const count = text.split("\n").length;
+    if (!text || text.includes("\0") || end > count || count > 4000) return null;
+    return { text, count };
+  }
+
+  attachSource(target, href, text, low, high) {
+    const { pathname, hash } = new URL(href);
+    const range = hash.slice(1);
+    const path = pathname.split("/").pop();
+    const lines = text
+      .split("\n")
+      .slice(low - 1, high)
+      .map((s, i) => low + i + ": " + s);
+    const label = path + " · " + range;
+    const excerpt = "\n\n[" + label + "](" + href + ")\n\n```\n" + lines.join("\n") + "\n```";
+    if (excerpt.length + Math.max(1, this.refs.input.value.trim().length) > this.config.maxMessageLength) {
+      this.flashTooltip(target, "Select fewer lines or shorten the question");
+      return;
+    }
+    const chip = this.el("button", "ult-source-context");
+    chip.type = "button";
+    chip.textContent = label + "  ×";
+    chip.title = "Remove " + path + " · " + range;
+    chip.setAttribute("aria-label", chip.title);
+    chip.dataset.excerpt = excerpt;
+    chip.onclick = () => {
+      chip.remove();
+      this.focusInput();
+    };
+    this.qs(".ult-source-context", this.refs.modal)?.remove();
+    this.refs.input.parentElement.before(chip);
+    this.focusInput();
+  }
+
+  renderSource(pre, { href, sha, path, start, end }, { text, count }) {
+    const details = pre.parentElement;
+    const gutter = this.el("span", "ult-source-gutter");
+    gutter.setAttribute("role", "toolbar");
+    gutter.setAttribute("aria-orientation", "vertical");
+    gutter.setAttribute("aria-label", "Source lines. Use Up and Down to move. Hold Shift to select a range.");
+    const code = this.el("code");
+    code.textContent = text;
+    const lang = path.split(".").pop();
+    if (window.hljs?.getLanguage?.(lang)) code.classList.add("lang-" + lang);
+    else code.classList.add("nohighlight");
+    for (let n = 1; n <= count; n++) {
+      const button = this.el("button");
+      button.type = "button";
+      button.textContent = n;
+      button.tabIndex = -1;
+      button.setAttribute("aria-label", "Line " + n);
+      button.title = "Select line · Shift-click to select a range";
+      gutter.append(button);
+    }
+    pre.replaceChildren(gutter, code);
+    this.highlight(details);
+
+    const footer = this.el("footer");
+    const link = this.el("a");
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const copy = this.el("button", "ult-icon-btn", this.icon("copy"));
+    copy.type = "button";
+    copy.setAttribute("aria-label", "Copy GitHub link");
+    copy.onclick = () => navigator.clipboard?.writeText(link.href).then(() => this.showCopySuccess(copy)).catch(console.error);
+    const revision = this.el("span");
+    revision.textContent = sha.slice(0, 7);
+    const ask = this.el("button", "ult-source-ask", "Ask AI");
+    ask.type = "button";
+    footer.append(revision, link, copy, ask);
+    details.append(footer);
+
+    let anchor = start;
+    let touchStart = false;
+    let active = gutter.children[start - 1];
+    const select = (line, other = anchor, initial = false) => {
+      active.tabIndex = -1;
+      active = gutter.children[line - 1];
+      active.tabIndex = 0;
+      const low = Math.min(line, other);
+      const high = Math.max(line, other);
+      const lineHeight = parseFloat(getComputedStyle(code).lineHeight);
+      pre.style.setProperty("--source-y", (low - 1) * lineHeight + "px");
+      pre.style.setProperty("--source-height", (high - low + 1) * lineHeight + "px");
+      link.hash = "L" + low + (high === low ? "" : "-L" + high);
+      const range = link.hash.slice(1);
+      link.textContent = range + " on GitHub ↗";
+      revision.hidden = !initial;
+      ask.hidden = initial;
+      ask.title = "Ask about " + range;
+      ask.onclick = () => this.attachSource(ask, link.href, text, low, high);
+    };
+    // Keep native copy intact while selecting the complete lines touched by a drag.
+    pre.onpointerup = () => {
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) return;
+      const range = selection.getRangeAt(0);
+      if (!code.contains(range.commonAncestorContainer)) return;
+      const before = document.createRange();
+      before.selectNodeContents(code);
+      before.setEnd(range.startContainer, range.startOffset);
+      anchor = before.toString().split("\n").length;
+      touchStart = false;
+      select(anchor + range.toString().replace(/\n$/, "").split("\n").length - 1);
+    };
+    gutter.onclick = (event) => {
+      if (event.target.tagName !== "BUTTON") return;
+      const n = Number(event.target.textContent);
+      const touch = event.pointerType === "touch";
+      if (!event.shiftKey && !(touch && touchStart)) anchor = n;
+      touchStart = touch && !touchStart;
+      select(n);
+    };
+    gutter.onkeydown = (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const n = Number(event.target.textContent);
+      const next = { ArrowUp: n - 1, ArrowDown: n + 1, Home: 1, End: count }[event.key];
+      if (!Number.isInteger(next)) return;
+      event.preventDefault();
+      if (next < 1 || next > count) return;
+      touchStart = false;
+      if (!event.shiftKey) anchor = next;
+      select(next);
+      active.focus();
+    };
+    const reset = () => {
+      if (!details.open) return;
+      anchor = start;
+      touchStart = false;
+      select(start, end, true);
+      const h = gutter.firstChild.offsetHeight;
+      pre.scrollTop = (start - 1) * h - Math.max(0, (pre.clientHeight - (end - start + 1) * h) / 2);
+    };
+    details.ontoggle = reset;
+    reset();
   }
 
   escapeHtml(text) {
