@@ -3,7 +3,7 @@
 // High-level tests for js/chat.js: the real widget in a happy-dom DOM, with only fetch stubbed at the network boundary.
 
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 
 GlobalRegistrator.register({ settings: { handleDisabledFileLoadingAsSuccess: true } });
 await import("../js/chat.js");
@@ -37,7 +37,7 @@ const event = (data) => `data: ${JSON.stringify(data)}\n\n`;
 // Route fetch by URL suffix; each handler receives the parsed JSON body and request init
 const serve = (routes) => {
   globalThis.fetch = async (url, init) => {
-    const body = JSON.parse(init.body);
+    const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, body });
     const route = Object.keys(routes).find((k) => url.endsWith(k));
     return routes[route](body, init);
@@ -480,4 +480,248 @@ test("adds tools to the request and searches the docs", async () => {
   await chat.sendMessage("broken");
   expect(chat.refs.messages.textContent).toBe("Search error: HTTP 502");
   expect(chat.messages.map((m) => m.content)).toEqual(["Latest release?", "ok"]); // search does not touch the chat thread
+});
+
+const sha = "a".repeat(40);
+const blob = `https://github.com/ultralytics/inference/blob/${sha}/src/matching.rs`;
+const raw = `https://raw.githubusercontent.com/ultralytics/inference/${sha}/src/matching.rs`;
+
+test("previews distinct pinned Ultralytics links on demand and preserves the original reply", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  const href = blob + "#L2-L3";
+  const links = [
+    href,
+    href,
+    blob,
+    blob + "#L0",
+    blob + "#L3-L2",
+    href.replace(sha, "main"),
+    href.replace(sha, sha.slice(0, 7)),
+    href.replace("ultralytics", "other"),
+    href.replace("github.com", "github.com.example.org"),
+  ];
+  const content = links.map((link) => `[file](${link})`).join(" ");
+  const bytes = enc.encode("α\r\n\r\n<img src=x>\r\nlast\r\n");
+  serve({
+    "/chat": () => sse([event({ content })]),
+    [raw]: (_, init) => {
+      expect(init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" });
+      return sse([bytes.slice(0, 1), bytes.slice(1)]);
+    },
+  });
+  chat.toggle(true);
+  await chat.sendMessage("Show source");
+  const cards = chat.qsa("details.ult-source", chat.refs.messages);
+  expect(cards).toHaveLength(1);
+  expect(chat.qsa(".ult-message.assistant a", chat.refs.messages).map((a) => a.href)).toEqual(links);
+  const [card] = cards;
+  expect(card.querySelector("summary").textContent).toBe("src/matching.rs · L2-L3");
+  expect(card.open).toBe(false);
+  expect(calls).toHaveLength(1);
+  card.open = true;
+  await until(() => card.querySelector("footer"));
+  expect(card.querySelector("code").textContent).toBe("α\n\n<img src=x>\nlast");
+  expect(card.querySelector("img")).toBeNull();
+  expect(card.querySelector("code").classList.contains("nohighlight")).toBe(true);
+  expect(card.querySelectorAll(".ult-source-gutter button")).toHaveLength(4);
+  const { style } = card.querySelector("pre");
+  const height = parseFloat(getComputedStyle(card.querySelector("code")).lineHeight);
+  expect(height).toBeGreaterThan(0);
+  expect(style.getPropertyValue("--source-y")).toBe(`${height}px`);
+  expect(style.getPropertyValue("--source-height")).toBe(`${2 * height}px`);
+  expect(card.querySelector("footer a").href).toBe(href);
+  expect(chat.formatThread()).toEndWith(content);
+  card.open = false;
+  card.open = true;
+  expect(calls.map((c) => c.url)).toEqual([API, raw]);
+});
+
+test("auto-opens only the first source in a new reply, never when restoring history", async () => {
+  chat = new UltralyticsChat({ apiUrl: API, ui: { autoOpenSource: true } });
+  window.hljs = { getLanguage: (lang) => lang === "rs", highlightElement: (el) => (el.dataset.highlighted = "yes") };
+  const content = `[first](${blob}#L1) [second](${blob}#L2)`;
+  let stream;
+  const body = new ReadableStream({
+    start(controller) {
+      stream = controller;
+    },
+  });
+  serve({
+    "/chat": () => new Response(body),
+    [raw]: () => new Response("one\ntwo"),
+  });
+  chat.toggle(true);
+  const reply = chat.sendMessage("Show both");
+  stream.enqueue(enc.encode(event({ content })));
+  await until(() => chat.qs(".ult-message.assistant a", chat.refs.messages));
+  expect(chat.qs(".ult-source", chat.refs.messages)).toBeNull();
+  expect(calls).toHaveLength(1);
+  stream.close();
+  await reply;
+  const cards = () => chat.qsa("details.ult-source", chat.refs.messages);
+  await until(() => chat.qs(".ult-source footer", chat.refs.messages));
+  expect(cards().map((card) => card.open)).toEqual([true, false]);
+  expect(cards()[0].querySelector("code.language-rs").dataset.highlighted).toBe("yes");
+  expect(cards()[0].querySelector("footer a").hash).toBe("#L1");
+  chat.renderChatHistory();
+  expect(cards().map((card) => card.open)).toEqual([false, false]);
+  expect(calls.map((c) => c.url)).toEqual([API, raw]);
+});
+
+test("selects and copies source ranges by keyboard, mouse and touch with one tab stop", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  serve({ [raw]: () => new Response("one\ntwo\nthree\nfour") });
+  const card = chat.addMessageToUI("assistant", `[file](${blob}#L2-L3)`).querySelector("details");
+  card.open = true;
+  await until(() => card.querySelector("footer"));
+  const lines = chat.qsa(".ult-source-gutter button", card);
+  const selection = () => card.querySelector("footer a").hash;
+  const tabStops = () => lines.filter((button) => button.tabIndex === 0).map((button) => button.textContent);
+  expect(tabStops()).toEqual(["2"]);
+  lines[1].focus();
+  for (const [key, shiftKey, line, hash] of [
+    ["ArrowDown", false, 3, "#L3"],
+    ["ArrowUp", true, 2, "#L2-L3"],
+    ["Home", true, 1, "#L1-L3"],
+    ["ArrowUp", false, 1, "#L1-L3"],
+    ["End", false, 4, "#L4"],
+    ["ArrowDown", false, 4, "#L4"],
+  ]) {
+    press(document.activeElement, key, { shiftKey });
+    expect(document.activeElement).toBe(lines[line - 1]);
+    expect(tabStops()).toEqual([String(line)]);
+    expect(selection()).toBe(hash);
+  }
+  expect(press(lines[3], "Tab")).toBe(true);
+  expect(press(lines[3], "ArrowUp", { ctrlKey: true })).toBe(true);
+  expect(selection()).toBe("#L4");
+  lines[1].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+  expect(selection()).toBe("#L2-L4");
+  expect(chat.qs(".ult-message.assistant a", chat.refs.messages).hash).toBe("#L2-L3");
+  card.querySelector('[aria-label="Copy GitHub link"]').click();
+  expect(await navigator.clipboard.readText()).toBe(blob + "#L2-L4");
+  for (const i of [2, 0]) lines[i].dispatchEvent(new PointerEvent("click", { bubbles: true, pointerType: "touch" }));
+  expect(selection()).toBe("#L1-L3");
+  card.open = false;
+  card.open = true;
+  expect(selection()).toBe("#L2-L3");
+  expect(tabStops()).toEqual(["2"]);
+});
+
+test("loads a source at both the character and line limits", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  const text = ("a".repeat(63) + "\n").repeat(4000);
+  serve({ [raw]: () => new Response(text) });
+  const card = chat.addMessageToUI("assistant", `[last](${blob}#L4000)`).querySelector("details");
+  card.open = true;
+  await until(() => card.querySelector("footer"));
+  expect(card.querySelector("footer a").hash).toBe("#L4000");
+  expect(card.querySelector("code").textContent).toBe(text.slice(0, -1));
+});
+
+test("avoids duplicate requests while loading and ignores results from a cleared chat", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  const pending = Promise.withResolvers();
+  serve({ [raw]: async () => new Response(await pending.promise) });
+  const add = () => chat.addMessageToUI("assistant", `[file](${blob}#L1)`).querySelector("details");
+  const old = add();
+  old.open = true;
+  old.open = false;
+  old.open = true;
+  expect(calls).toHaveLength(1);
+  chat.clearSession();
+  const current = add();
+  current.open = true;
+  pending.resolve("one");
+  await until(() => current.querySelector("footer"));
+  expect(calls).toHaveLength(2);
+  expect(old.querySelector("code")).toBeNull();
+  expect(current.querySelector("code").textContent).toBe("one");
+});
+
+test("keeps the GitHub link when a source is unavailable, invalid or too large", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  const href = blob + "#L2";
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const respond of [
+      () => new Response("missing", { status: 404 }),
+      () => new Response(null),
+      () => new Response(""),
+      () => Promise.reject(new TypeError("offline")),
+      () => Promise.reject(new DOMException("timeout", "TimeoutError")),
+      () => Promise.reject(new DOMException("aborted", "AbortError")),
+      () => new Response(new Uint8Array([255])),
+      () => new Response("ab\0c\nd"),
+      () => new Response("only one line\n"),
+      () => new Response("a\n".repeat(4001)),
+      () => sse(["a".repeat(255999), "\nb"]),
+      () => Promise.reject(new ReferenceError("unexpected")),
+    ]) {
+      serve({ [raw]: respond });
+      const answer = chat.addMessageToUI("assistant", `[file](${href})`);
+      answer.querySelector("details").open = true;
+      await until(() => !answer.querySelector("details"));
+      expect(answer.querySelector("a").href).toBe(href);
+    }
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith("Source preview failed", expect.any(ReferenceError));
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test("attaches only the selected lines to one explicit follow-up and preserves the draft", async () => {
+  chat = new UltralyticsChat({ apiUrl: API });
+  serve({
+    [raw]: () => new Response("before\nline two\n\nline four\nafter"),
+    "/chat": () => sse([event({ content: "answer" })]),
+  });
+  chat.toggle(true);
+  const card = chat.addMessageToUI("assistant", `[file](${blob}#L1)`).querySelector("details");
+  card.open = true;
+  await until(() => card.querySelector("footer"));
+  const ask = card.querySelector(".ult-source-ask");
+  const chip = () => chat.qs(".ult-source-context", chat.refs.modal);
+  const lines = chat.qsa(".ult-source-gutter button", card);
+  expect(ask.hidden).toBe(true);
+  type("Why?");
+  lines[3].click();
+  expect(ask.hidden).toBe(false);
+  ask.click();
+  expect(chip().textContent).toContain("L4");
+  chip().click();
+  expect(chip()).toBeNull();
+  const code = card.querySelector("code");
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.setStart(code.firstChild, 8);
+  range.setEnd(code.firstChild, 27);
+  selection.addRange(range);
+  code.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  expect(card.querySelector("footer a").hash).toBe("#L2-L4");
+  selection.removeAllRanges();
+  ask.click();
+  expect(document.activeElement).toBe(chat.refs.input);
+  expect(chat.refs.input.value).toBe("Why?");
+  expect(calls).toHaveLength(1);
+  const excerpt = chip().dataset.excerpt;
+  expect(excerpt).toContain(blob + "#L2-L4");
+  expect(excerpt).toEndWith("2: line two\n3: \n4: line four\n```");
+  chat.config.maxMessageLength = excerpt.length;
+  lines[0].click();
+  lines[4].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+  ask.click();
+  chat.refs.send.click();
+  expect(calls).toHaveLength(1);
+  expect(chip().dataset.excerpt).toBe(excerpt);
+  chat.config.maxMessageLength += 4;
+  press(chat.refs.input, "Enter");
+  await until(() => !chat.isStreaming);
+  expect(calls.at(-1).body.messages[0].content).toBe("Why?" + excerpt);
+  expect(chip()).toBeNull();
+  type("Next");
+  chat.refs.send.click();
+  await until(() => !chat.isStreaming);
+  expect(calls.at(-1).body.messages[0].content).toBe("Next");
 });
