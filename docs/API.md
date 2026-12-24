@@ -55,6 +55,7 @@ const chat = new UltralyticsChat({
 
     ui: {
         autoOpenSource: false,
+        snippetSource: null,
         placeholder: "Ask anything…",
         copyText: "Copy thread",
         downloadText: "Download thread",
@@ -73,7 +74,29 @@ The widget automatically snapshots the current page (`title`, `url`, `descriptio
 
 Assistant replies can preview public files under `github.com/ultralytics` when the link includes a full 40-character commit SHA and a line anchor such as `#L45` or `#L30-L42`. Set `ui.autoOpenSource` to `true` to open the first preview when a new reply finishes streaming. Previews are collapsed by default. The widget highlights the range from the link without checking whether it supports the answer.
 
-Opening a preview requests the file from `https://raw.githubusercontent.com` without credentials or a referrer. If your site restricts `connect-src`, allow this origin for previews. The original link remains available if the request fails, the line range is invalid, or the file exceeds 256,000 characters or 4,000 lines.
+When the host has the files used for an answer, pass one `{ url, text }` object or an array of these objects to `ui.snippetSource`. Each URL must point to a GitHub file pinned to a full commit SHA without a line anchor. The host supplies the original text for that revision.
+
+```js
+const chat = new UltralyticsChat({
+  apiUrl,
+  ui: {
+    snippetSource: [
+      { url: callerUrl, text: callerText },
+      { url: implementationUrl, text: implementationText },
+    ],
+  },
+});
+```
+
+Each fenced quote is matched independently. A source link attached to the quote can narrow the search to one file and commit. Otherwise the quote must match exactly one location across all supplied files. Identical entries are reused. Conflicting copies of the same URL are excluded from local matching. A unique match opens in place with surrounding lines and a **Copy code** button. Only the lines selected with **Ask AI** and their permalink are attached to a follow-up.
+
+A GitHub citation can follow the snippet after explanatory paragraphs. When the answer has one code block, one matched range and one link to that file at the same commit, the widget also looks past simple **Explanation**, **Source** and **Permalink** headings. Other headings end the search.
+
+The preview footer links to the matched lines. A standalone citation to the same range is folded into the preview. If a standalone citation points to a disjoint range, **Original link** in the header preserves that destination. Wider ranges, links to the whole file and links embedded in explanatory text remain in the answer. Matching allows a common indentation change, trailing whitespace and added line labels such as `// Line 73: …`. Separate labelled statements can resolve to separate ranges. Edited or ambiguous snippets retain their original formatting. This works locally without a download and leaves the original message intact for copying or export.
+
+Other previews appear below the block that cites the source. In fenced code, a trailing `//` or `#` comment can contain a permalink, optionally prefixed with a label such as `Line 45:`. The original code stays unchanged. Each distinct range in a snippet can be opened separately. Previews of the same file and commit share one download and reuse syntax highlighting within a reply.
+
+For each supplied file, the widget reuses its text for links to the same repository, commit and path. Opening a preview for any other file requests it from `https://raw.githubusercontent.com` without credentials or a referrer. If your site restricts `connect-src`, allow this origin for previews. The original link remains available if the request fails, the line range is invalid, or the file exceeds 256,000 characters or 4,000 lines.
 
 Select line numbers or drag over code to reveal **Ask AI**. The button attaches one range to the draft. Selecting a different range and clicking **Ask AI** replaces the attachment. Remove it with **×**. Sending appends the commit permalink and numbered lines to the user message in `messages[0].content`. If the combined message exceeds `maxMessageLength`, the draft stays editable until it fits.
 
