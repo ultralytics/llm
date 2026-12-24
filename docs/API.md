@@ -54,6 +54,7 @@ const chat = new UltralyticsChat({
     },
 
     ui: {
+        autoOpenSource: false,
         placeholder: "Ask anything…",
         copyText: "Copy thread",
         downloadText: "Download thread",
@@ -67,6 +68,14 @@ const chat = new UltralyticsChat({
 > `shouldHandleShortcut(event, chat)` lets the host veto the widget shortcut by returning `false`.
 
 The widget automatically snapshots the current page (`title`, `url`, `description`, and `path`) and forwards it to the backend as `context` on every chat request. Set `analytics: false` to keep chat responses enabled while asking the backend not to store chat analytics or feedback.
+
+#### GitHub source previews
+
+Assistant replies can preview public files under `github.com/ultralytics` when the link includes a full 40-character commit SHA and a line anchor such as `#L45` or `#L30-L42`. Set `ui.autoOpenSource` to `true` to open the first preview when a new reply finishes streaming. Previews are collapsed by default. The widget highlights the range from the link without checking whether it supports the answer.
+
+Opening a preview requests the file from `https://raw.githubusercontent.com` without credentials or a referrer. If your site restricts `connect-src`, allow this origin for previews. The original link remains available if the request fails, the line range is invalid, or the file exceeds 256,000 characters or 4,000 lines.
+
+Select line numbers or drag over code to reveal **Ask AI**. The button attaches one range to the draft. Selecting a different range and clicking **Ask AI** replaces the attachment. Remove it with **×**. Sending appends the commit permalink and numbered lines to the user message in `messages[0].content`. If the combined message exceeds `maxMessageLength`, the draft stays editable until it fits.
 
 #### Methods
 
@@ -104,6 +113,7 @@ chat.sessionId; // string|null - persisted session identifier
 - `Esc` closes it.
 - `Enter` sends a message when not holding `Shift`.
 - `Shift + Enter` inserts a newline.
+- In a source preview, use `Tab` to reach the line numbers, `Up` and `Down` to move, and `Home` or `End` to jump to the first or last line. Hold `Shift` to select a range, then press `Tab` to reach its GitHub link.
 - Buttons expose ARIA labels, and interactive elements are reachable via keyboard navigation. The layout respects reduced motion, prefers-color-scheme, safe areas, and screen reader semantics.
 
 ### Backend Contracts
