@@ -1535,7 +1535,10 @@ class UltralyticsChat {
 
   addSourcePreviews(message) {
     for (const href of new Set(this.qsa("a", message).map((a) => a.href))) {
-      const match = /^https:\/\/github\.com\/ultralytics\/([\w.-]+)\/blob\/([a-f0-9]{40})\/([\w./-]+)#L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?$/.exec(href);
+      const match =
+        /^https:\/\/github\.com\/ultralytics\/([\w.-]+)\/blob\/([a-f0-9]{40})\/([\w./-]+)#L([1-9]\d{0,5})(?:-L([1-9]\d{0,5}))?$/.exec(
+          href,
+        );
       if (!match) continue;
       const [, repo, sha, path, start, end = start] = match;
       const source = { href, repo, sha, path, start: Number(start), end: Number(end) };
@@ -1655,7 +1658,11 @@ class UltralyticsChat {
     const copy = this.el("button", "ult-icon-btn", this.icon("copy"));
     copy.type = "button";
     copy.setAttribute("aria-label", "Copy GitHub link");
-    copy.onclick = () => navigator.clipboard?.writeText(link.href).then(() => this.showCopySuccess(copy)).catch(console.error);
+    copy.onclick = () =>
+      navigator.clipboard
+        ?.writeText(link.href)
+        .then(() => this.showCopySuccess(copy))
+        .catch(console.error);
     const revision = this.el("span");
     revision.textContent = sha.slice(0, 7);
     const ask = this.el("button", "ult-source-ask", "Ask AI");
