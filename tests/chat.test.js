@@ -955,7 +955,7 @@ test("reuses the supplied file for ordinary citations only at the same path and 
   expect(calls).toHaveLength(2);
 });
 
-test("groups adjacent labelled lines, keeps gaps and rejects partial or reordered matches", () => {
+test("groups adjacent labeled lines, keeps gaps and rejects partial or reordered matches", () => {
   const text = "first();\r\nsecond();\r\n\r\nlast();\r\n";
   chat = new UltralyticsChat({ apiUrl: API, ui: { snippetSource: { url: blob, text } } });
   const show = (...rows) => {
@@ -1005,7 +1005,10 @@ test("a later reference to the caller does not disable the quoted source preview
   const quote = snippet("let mut cost = iou.clone();");
   const caller = blob.replace("matching.rs", "byte_tracker.rs") + "#L1";
   for (const middle of [`**Source:** [matching.rs](${blob}#L1)`, "The copy always runs."]) {
-    const msg = chat.addMessageToUI("assistant", [quote, middle, `The caller is in [byte_tracker.rs](${caller}).`].join("\n\n"));
+    const msg = chat.addMessageToUI(
+      "assistant",
+      [quote, middle, `The caller is in [byte_tracker.rs](${caller}).`].join("\n\n"),
+    );
     expect(msg.querySelector(".ult-source-snippet footer a")?.hash).toBe("#L1");
     expect(msg.querySelector("p a").href).toBe(caller);
     expect(msg.querySelectorAll("details")).toHaveLength(2);
